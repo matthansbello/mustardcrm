@@ -1,3 +1,4 @@
+import { purgePageTree } from '@/lib/workspace/core/purge';
 import 'server-only';
 import { FieldValue, type DocumentReference, type Firestore, type WriteBatch } from 'firebase-admin/firestore';
 import type { Storage } from 'firebase-admin/storage';
@@ -12,6 +13,7 @@ import {
   hasFullAccess,
   isWorkspaceAdmin,
   memberToken,
+  teamspaceToken,
 } from '@/lib/workspace/shared/permissions';
 import { defaultDatabaseSchema } from '@/lib/workspace/shared/properties';
 import { sanitizeProperties } from '@/lib/workspace/shared/propertyValues';
@@ -76,6 +78,9 @@ async function loadTeamspace(ctx: WsContext, teamspaceId: string): Promise<Teams
   const ts = snap.data() as Teamspace | undefined;
   if (!ts || ts.workspaceId !== ctx.workspaceId) throw new HttpError(404, 'Teamspace not found.', 'not_found');
   if (ctx.member?.role === 'guest') throw new HttpError(403, 'Guests cannot add pages to teamspaces.', 'forbidden');
+  if (!ctx.principals.includes(teamspaceToken(ts.id)) && !isWorkspaceAdmin(ctx.member?.role)) {
+    throw new HttpError(403, `Join ${ts.name} to add pages to it.`, 'forbidden');
+  }
   return ts;
 }
 
@@ -130,7 +135,11 @@ async function resolvePlacement(ctx: WsContext, parent: ParentRef): Promise<Plac
         databaseId: null,
         ancestorIds: [],
         parentAcl: null,
-        rootPermissions: defaultRootPermissions(ctx.uid, ctx.workspaceId, 'teamspace'),
+        // Teamspace members get the teamspace's default role (Phase 2); the creator owns it.
+        rootPermissions: [
+          { principal: ctx.uid, role: 'full_access' },
+          { principal: teamspaceToken(ts.id), role: ts.defaultPageRole || 'can_edit' },
+        ],
         siblingKeys: () => lastSiblingKey(ctx.db, 'parentId', ts.id),
       };
     }
@@ -538,6 +547,20 @@ export async function setPermissions(
 ): Promise<Page> {
   const page = await loadPage(ctx, pageId);
   assertFullAccess(ctx, page);
+  return writePermissions(ctx, page, explicitPermissions, inheritPermissions);
+}
+
+/**
+ * Store explicit permissions and recompute the effective ACL of the page and its subtree.
+ * No access check: callers check (setPermissions, teamspace default-role changes).
+ */
+export async function writePermissions(
+  ctx: WsContext,
+  page: Page,
+  explicitPermissions: Permission[],
+  inheritPermissions: boolean
+): Promise<Page> {
+  const pageId = page.id;
   if (page.databaseId) throw new HttpError(400, 'Rows share their database’s permissions.', 'bad_request');
 
   const isRoot = page.parentType === 'workspace' || page.parentType === 'teamspace';
@@ -650,36 +673,7 @@ export async function purgePage(ctx: WsContext, pageId: string): Promise<number>
 }
 
 export async function purgeTree(db: Firestore, storage: Storage, page: Page): Promise<number> {
-  const descendants = (await pagesCol(db).where('ancestorIds', 'array-contains', page.id).get()).docs.map((d) => d.data() as Page);
-  const all = [page, ...descendants];
-  const pageIds = all.map((p) => p.id);
-
-  // Databases hosted by any page in the tree (full-page or inline).
-  const databaseIds = new Set<string>();
-  for (let i = 0; i < pageIds.length; i += 30) {
-    const chunk = pageIds.slice(i, i + 30);
-    const snap = await db.collection(COLLECTIONS.databases).where('containerPageId', 'in', chunk).get();
-    snap.docs.forEach((d) => databaseIds.add(d.id));
-  }
-
-  const writer = new BatchWriter(db);
-  for (const databaseId of databaseIds) {
-    const views = await db.collection(COLLECTIONS.views).where('databaseId', '==', databaseId).get();
-    views.docs.forEach((v) => writer.delete(v.ref));
-    writer.delete(db.collection(COLLECTIONS.databases).doc(databaseId));
-  }
-  for (const p of all) writer.delete(pagesCol(db).doc(p.id));
-  await writer.flush();
-
-  const bucket = storage.bucket();
-  await Promise.all(
-    all.map(async (p) => {
-      await bucket.file(ydocSnapshotPath(p.id)).delete({ ignoreNotFound: true }).catch(() => undefined);
-      await bucket.deleteFiles({ prefix: `${uploadFolder(p.workspaceId, p.id)}/` }).catch(() => undefined);
-      await bucket.deleteFiles({ prefix: `versions/${p.id}/` }).catch(() => undefined);
-    })
-  );
-  return all.length;
+  return purgePageTree(db, storage.bucket(), page);
 }
 
 // ---------------------------------------------------------------------------

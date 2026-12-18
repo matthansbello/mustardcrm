@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Archive,
   ArchiveRestore,
@@ -10,8 +10,11 @@ import {
   CloudOff,
   Copy,
   CornerUpRight,
+  BarChart3,
   FileDown,
+  History,
   Link2,
+  MessageSquare,
   Loader2,
   Lock,
   MoreHorizontal,
@@ -30,13 +33,18 @@ import { MenuItem, MenuSeparator, Popover } from '@/components/workspace/ui/Popo
 import { copyPageLink, duplicateAndOpen, toggleFavorite, trashWithUndo } from '@/lib/workspace/client/actions';
 import { wsApi } from '@/lib/workspace/client/api';
 import type { SyncStatus } from '@/lib/workspace/client/contentSync';
-import { recordVisit, updateDatabase, updatePage, usePageAccess, usePageDoc } from '@/lib/workspace/client/hooks';
+import { recordVisit, updateDatabase, updatePage, useDatabase, usePageAccess, usePageDoc } from '@/lib/workspace/client/hooks';
 import { selectMemberName, useWorkspaceStore } from '@/lib/workspace/client/store';
 import { toast } from '@/lib/workspace/client/toast';
 import { breadcrumb, pageHref } from '@/lib/workspace/client/tree';
+import { relativeTime } from '@/lib/workspace/client/format';
 import { APP_NAME } from '@/lib/workspace/shared/config';
 import type { Page } from '@/lib/workspace/shared/types';
+import { usePageStats } from '@/lib/workspace/client/collabHooks';
+import { setPresencePage } from '@/lib/workspace/client/presence';
 import { PageHero } from './IconCover';
+import { PageSidePanel, type SidePanelTab } from './PageSidePanel';
+import { PresenceAvatars } from './PresenceAvatars';
 import { MoveDialog } from './MoveDialog';
 import { ShareDialog } from './ShareDialog';
 
@@ -50,26 +58,21 @@ const STATUS_LABEL: Record<SyncStatus, string> = {
   readonly: 'View only',
 };
 
-function relativeTime(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const diff = Date.now() - new Date(iso).getTime();
-  const m = Math.round(diff / 60000);
-  if (m < 1) return 'just now';
-  if (m < 60) return `${m}m ago`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `${h}h ago`;
-  const d = Math.round(h / 24);
-  if (d < 30) return `${d}d ago`;
-  return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-}
-
 export function PageView({ pageId }: { pageId: string }) {
   const { data: page, loading, error } = usePageDoc(pageId);
   const workspace = useWorkspaceStore((s) => s.workspace);
 
   useEffect(() => {
-    if (page && workspace && !page.deletedAt) recordVisit(workspace.id, page.id);
+    if (page && workspace && !page.deletedAt) {
+      recordVisit(workspace.id, page.id);
+      void wsApi.pageAction(page.id, { action: 'view' }).catch(() => undefined);
+    }
   }, [page?.id, workspace, page?.deletedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    setPresencePage(pageId);
+    return () => setPresencePage(null);
+  }, [pageId]);
 
   useEffect(() => {
     if (page) document.title = `${page.title || 'Untitled'} · ${APP_NAME}`;
@@ -112,6 +115,28 @@ function LoadedPage({ page }: { page: Page }) {
   const [shareOpen, setShareOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
   const [editor, setEditor] = useState<WorkspaceEditor | null>(null);
+  const searchParams = useSearchParams();
+  const [panel, setPanel] = useState<SidePanelTab | null>(() => (searchParams.get('comment') ? 'comments' : null));
+  const [threadsEl, setThreadsEl] = useState<HTMLDivElement | null>(null);
+  const [commentsFilter, setCommentsFilter] = useState<'open' | 'resolved'>('open');
+  const togglePanel = (t: SidePanelTab) => setPanel((p) => (p === t ? null : t));
+  const rowDatabase = useDatabase(page.databaseId || null).data;
+  const propertyNames = useMemo(
+    () => Object.fromEntries(Object.values(rowDatabase?.properties || {}).map((p) => [p.id, p.name])),
+    [rowDatabase]
+  );
+
+  // ⌘⇧C toggles comments.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        setPanel((p) => (p === 'comments' ? null : 'comments'));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const isRow = !!page.databaseId;
   const isContainer = page.isDatabaseContainer && !!page.containedDatabaseId;
@@ -134,6 +159,7 @@ function LoadedPage({ page }: { page: Page }) {
     a.href = url;
     a.download = `${(page.title || 'Untitled').replace(/[^\w.\- ]+/g, '_')}.md`;
     a.click();
+    void wsApi.pageAction(page.id, { action: 'logExport', format: 'markdown' }).catch(() => undefined);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
@@ -150,7 +176,8 @@ function LoadedPage({ page }: { page: Page }) {
   const lastEditor = selectMemberName(members, page.lastEditedBy);
 
   return (
-    <div className="pb-32">
+    <div className="flex min-h-full">
+    <div className="min-w-0 flex-1 pb-32">
       {/* Top bar */}
       <header className="sticky top-12 z-20 flex h-11 items-center gap-2 border-b border-line/60 bg-canvas/95 px-3 backdrop-blur-sm lg:top-0 lg:px-4">
         <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 text-[13px] text-fg-muted">
@@ -178,6 +205,7 @@ function LoadedPage({ page }: { page: Page }) {
           </span>
         )}
         <span className="hidden text-[12px] text-fg-subtle md:inline">Edited {relativeTime(page.lastEditedAt)}</span>
+        <PresenceAvatars pageId={page.id} />
         {!trashed && (
           <>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShareOpen(true)}>
@@ -187,6 +215,14 @@ function LoadedPage({ page }: { page: Page }) {
               <Star className={`h-4 w-4 ${isFavorite ? 'fill-amber-300 text-amber-300' : ''}`} />
             </button>
           </>
+        )}
+        <button type="button" aria-label="Comments" aria-pressed={panel === 'comments'} title="Comments (⌘⇧C)" className={`btn btn-ghost btn-icon btn-sm ${panel === 'comments' ? 'bg-surface-2' : ''}`} onClick={() => togglePanel('comments')}>
+          <MessageSquare className="h-4 w-4" />
+        </button>
+        {!isContainer && (
+          <button type="button" aria-label="Updates and history" aria-pressed={panel === 'history' || panel === 'updates'} className={`btn btn-ghost btn-icon btn-sm hidden sm:inline-flex ${panel === 'history' || panel === 'updates' ? 'bg-surface-2' : ''}`} onClick={() => togglePanel('updates')}>
+            <History className="h-4 w-4" />
+          </button>
         )}
         <button type="button" aria-label="Page options" className="btn btn-ghost btn-icon btn-sm" onClick={(e) => setMenuAnchor(e.currentTarget)}>
           <MoreHorizontal className="h-4 w-4" />
@@ -245,7 +281,15 @@ function LoadedPage({ page }: { page: Page }) {
             if (isContainer && page.containedDatabaseId) void updateDatabase(page.containedDatabaseId, { title: t }).catch(() => undefined);
           }}
         />
-        {isRow && page.databaseId && <RowPropertiesSection page={page} databaseId={page.databaseId} editable={editable} />}
+        {isRow && page.databaseId && (
+          <RowPropertiesSection
+            page={page}
+            databaseId={page.databaseId}
+            editable={editable}
+            canComment={access.canComment && !trashed}
+            onCommented={() => setPanel('comments')}
+          />
+        )}
       </div>
 
       {isContainer ? (
@@ -262,6 +306,9 @@ function LoadedPage({ page }: { page: Page }) {
             remoteVersion={remoteVersion}
             onStatus={onStatus}
             onEditor={setEditor}
+            canComment={access.canComment && !trashed}
+            commentsSidebarEl={panel === 'comments' ? threadsEl : null}
+            commentsFilter={commentsFilter}
           />
         </div>
       )}
@@ -307,6 +354,12 @@ function LoadedPage({ page }: { page: Page }) {
             Export as Markdown
           </MenuItem>
         )}
+        {!isContainer && (
+          <MenuItem icon={History} onClick={() => { setMenuAnchor(null); setPanel('history'); }}>
+            Version history
+          </MenuItem>
+        )}
+        <PageStatsLine pageId={page.id} />
         {!trashed && access.canEdit && (
           <>
             <MenuSeparator />
@@ -325,10 +378,54 @@ function LoadedPage({ page }: { page: Page }) {
       <ShareDialog page={page} open={shareOpen} onClose={() => setShareOpen(false)} canManage={fullAccess} />
       {moveOpen && <MoveDialog page={page} open={moveOpen} onClose={() => setMoveOpen(false)} />}
     </div>
+    {panel && (
+      <PageSidePanel
+        page={page}
+        tab={panel}
+        onTab={setPanel}
+        onClose={() => setPanel(null)}
+        canComment={access.canComment}
+        canEdit={canWrite}
+        editor={editor}
+        onThreadsEl={setThreadsEl}
+        commentsFilter={commentsFilter}
+        onCommentsFilter={setCommentsFilter}
+        propertyNames={propertyNames}
+        hasEditor={!isContainer}
+      />
+    )}
+    </div>
   );
 }
 
-function RowPropertiesSection({ page, databaseId, editable }: { page: Page; databaseId: string; editable: boolean }) {
+/** Views and unique viewers, shown at the bottom of the page menu. */
+function PageStatsLine({ pageId }: { pageId: string }) {
+  const stats = usePageStats(pageId);
+  if (!stats) return null;
+  return (
+    <>
+      <MenuSeparator />
+      <div className="flex items-center gap-2 px-2.5 py-1.5 text-[12px] text-fg-subtle">
+        <BarChart3 className="h-3.5 w-3.5" />
+        {stats.views} view{stats.views === 1 ? '' : 's'} · {stats.uniqueViewers} {stats.uniqueViewers === 1 ? 'person' : 'people'}
+      </div>
+    </>
+  );
+}
+
+function RowPropertiesSection({
+  page,
+  databaseId,
+  editable,
+  canComment,
+  onCommented,
+}: {
+  page: Page;
+  databaseId: string;
+  editable: boolean;
+  canComment: boolean;
+  onCommented: () => void;
+}) {
   const { database, container, ctx } = useDatabaseData(databaseId);
   const workspaceId = useWorkspaceStore((s) => s.workspace?.id || '');
   if (!database) return null;
@@ -339,7 +436,7 @@ function RowPropertiesSection({ page, databaseId, editable }: { page: Page; data
           <PageIcon icon={container.icon} size={13} isDatabase /> {database.title || container.title || 'Untitled database'}
         </Link>
       )}
-      <RowProperties page={page} database={database} ctx={ctx} editable={editable} />
+      <RowProperties page={page} database={database} ctx={ctx} editable={editable} canComment={canComment} onCommented={onCommented} />
     </div>
   );
 }

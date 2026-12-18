@@ -98,8 +98,8 @@ export const DOCS: Record<string, Record<string, unknown>> = {
   [`ws_members/${W}_${U.sam}`]: member(W, U.sam, 'member', 'suspended'),
   [`ws_members/${W}_${U.ivy}`]: member(W, U.ivy, 'member', 'invited'),
   [`ws_members/${W2}_${U.eve}`]: member(W2, U.eve, 'owner'),
-  ['ws_teamspaces/t1']: { id: 't1', workspaceId: W, name: 'Sales', memberIds: [U.tina] },
-  ['ws_teamspaces/t2']: { id: 't2', workspaceId: W2, name: 'Other', memberIds: [U.eve] },
+  ['ws_teamspaces/t1']: { id: 't1', workspaceId: W, name: 'Sales', visibility: 'open', memberIds: [U.tina] },
+  ['ws_teamspaces/t2']: { id: 't2', workspaceId: W2, name: 'Other', visibility: 'open', memberIds: [U.eve] },
 
   // --- pages -------------------------------------------------------------
   // Shared with every member as editor.

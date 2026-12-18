@@ -28,6 +28,15 @@ export const COLLECTIONS = {
   recents: 'ws_recents',
   activity: 'ws_activity',
   notifications: 'ws_notifications',
+  versions: 'ws_versions',
+  threads: 'ws_comment_threads',
+  comments: 'ws_comments',
+  presence: 'ws_presence',
+  audit: 'ws_audit',
+  pageStats: 'ws_page_stats',
+  pageViewers: 'ws_page_viewers',
+  /** Outgoing email, in the format of the "Trigger Email from Firestore" extension. */
+  mail: 'ws_mail',
 } as const;
 
 /** Default teamspace every workspace member belongs to (created on bootstrap). */
@@ -49,6 +58,19 @@ export const PREVIEW_CHARS = 500;
 
 /** Characters of full text kept for search (`searchText`). */
 export const SEARCH_TEXT_CHARS = 50_000;
+
+/** Minimum time between automatic content versions of a page. */
+export const VERSION_INTERVAL_MS = 10 * 60 * 1000;
+
+/** Versions are kept this long; older ones are thinned to one per day, then deleted. */
+export const VERSION_RETENTION_DAYS = 30;
+
+/** Presence heartbeat interval and the age after which someone counts as gone. */
+export const PRESENCE_HEARTBEAT_MS = 45_000;
+export const PRESENCE_STALE_MS = 120_000;
+
+/** Storage path of a content version. */
+export const versionPath = (pageId: string, at: string) => `versions/${pageId}/${at.replace(/[:.]/g, '-')}.bin`;
 
 /** Yjs fragment name holding a page's blocks. */
 export const YDOC_FRAGMENT = 'blocks';

@@ -1,14 +1,14 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Globe2, Link2, Loader2, Users, X } from 'lucide-react';
+import { Copy, ExternalLink, Globe, Globe2, Link2, Loader2, Users, X } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
 import { Modal } from '@/components/ui/Modal';
 import { copyPageLink } from '@/lib/workspace/client/actions';
 import { wsApi } from '@/lib/workspace/client/api';
 import { useWorkspaceStore } from '@/lib/workspace/client/store';
 import { toast } from '@/lib/workspace/client/toast';
-import { memberToken, ROLE_LABEL, teamspaceToken } from '@/lib/workspace/shared/permissions';
+import { aclToMap, memberToken, ROLE_LABEL, teamspaceToken } from '@/lib/workspace/shared/permissions';
 import type { Page, PageRole, Permission } from '@/lib/workspace/shared/types';
 
 const ROLES: PageRole[] = ['full_access', 'can_edit', 'can_comment', 'can_view'];
@@ -74,6 +74,20 @@ export function ShareDialog({ page, open, onClose, canManage }: { page: Page; op
   };
 
   const isRow = !!page.databaseId;
+  const pages = useWorkspaceStore((s) => s.pages);
+
+  // Access that comes from the parent (or teamspace), not set on this page: shown read-only.
+  const inherited = useMemo(() => {
+    const own = new Set((page.explicitPermissions || []).map((p) => p.principal));
+    return [...aclToMap(page.acl).entries()].filter(([principal]) => !own.has(principal));
+  }, [page.acl, page.explicitPermissions]);
+  const parentLabel = isRow
+    ? 'its database'
+    : page.parentType === 'teamspace'
+      ? teamspaces.find((t) => t.id === page.parentId)?.name || 'the teamspace'
+      : page.parentType === 'page'
+        ? `“${pages[page.parentId || '']?.title || 'the parent page'}”`
+        : 'the workspace';
 
   return (
     <Modal
@@ -176,6 +190,23 @@ export function ShareDialog({ page, open, onClose, canManage }: { page: Page; op
         })}
       </ul>
 
+      {page.inheritPermissions && inherited.length > 0 && (
+        <div className="mt-4">
+          <h3 className="label">Inherited from {parentLabel}</h3>
+          <ul className="mt-1 space-y-1">
+            {inherited.map(([principal, role]) => {
+              const d = describe(principal);
+              return (
+                <li key={principal} className="flex items-center gap-3 px-3 py-1 text-sm">
+                  <span className="min-w-0 flex-1 truncate text-fg-muted">{d.name}</span>
+                  <span className="text-[12px] text-fg-subtle">{ROLE_LABEL[role]}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
       {!isRow && page.parentType !== 'workspace' && (
         <label className="mt-4 flex items-start gap-2.5 text-sm text-fg-muted">
           <input type="checkbox" checked={inherit} disabled={!canManage} onChange={(e) => setInherit(e.target.checked)} className="mt-0.5" />
@@ -187,6 +218,69 @@ export function ShareDialog({ page, open, onClose, canManage }: { page: Page; op
       )}
       {canManage && !hasOwner && <p className="alert alert-warning mt-3">Give someone Full access, or turn on inheritance, so the page always has an owner.</p>}
       {!canManage && !isRow && <p className="hint mt-3">Only people with Full access can change sharing.</p>}
+
+      {!isRow && <PublishSection page={page} canManage={canManage} />}
     </Modal>
+  );
+}
+
+/** Publish to the web: a read-only, unindexed link for the page and its sub-pages. */
+function PublishSection({ page, canManage }: { page: Page; canManage: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const pub = page.publicShare;
+  const url = pub?.enabled && pub.token ? `${window.location.origin}/share/${pub.token}` : '';
+
+  const set = async (enabled: boolean, allowDuplicate = pub?.allowDuplicate ?? false) => {
+    if (enabled && !pub?.enabled && !window.confirm('Anyone with the link will be able to read this page and its sub-pages (databases stay hidden). Publish?')) return;
+    setBusy(true);
+    try {
+      await wsApi.pageAction(page.id, { action: 'publish', enabled, allowDuplicate });
+      toast.success(enabled ? (pub?.enabled ? 'Saved.' : 'Published to the web.') : 'Unpublished.');
+    } catch (err) {
+      toast.error(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-6 border-t border-line pt-4">
+      <div className="flex items-center gap-2">
+        <Globe className={`h-4 w-4 ${pub?.enabled ? 'text-emerald-300' : 'text-fg-subtle'}`} />
+        <h3 className="text-sm font-medium text-fg">Publish to web</h3>
+        {pub?.enabled && <span className="badge badge-green">Live</span>}
+        {canManage && (
+          <button type="button" className={`btn btn-sm ml-auto ${pub?.enabled ? 'btn-ghost' : 'btn-secondary'}`} disabled={busy} onClick={() => void set(!pub?.enabled)}>
+            {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {pub?.enabled ? 'Unpublish' : 'Publish'}
+          </button>
+        )}
+      </div>
+      {pub?.enabled && url ? (
+        <>
+          <div className="mt-3 flex gap-2">
+            <input className="input flex-1 text-[13px]" readOnly value={url} aria-label="Public link" onFocus={(e) => e.currentTarget.select()} />
+            <button
+              type="button"
+              aria-label="Copy public link"
+              className="btn btn-secondary btn-icon"
+              onClick={() => void navigator.clipboard.writeText(url).then(() => toast.success('Public link copied.'))}
+            >
+              <Copy className="h-4 w-4" />
+            </button>
+            <a href={url} target="_blank" rel="noreferrer" aria-label="Open public page" className="btn btn-ghost btn-icon">
+              <ExternalLink className="h-4 w-4" />
+            </a>
+          </div>
+          <label className="mt-3 flex items-center gap-2 text-[13px] text-fg-muted">
+            <input type="checkbox" checked={!!pub.allowDuplicate} disabled={!canManage || busy} onChange={(e) => void set(true, e.target.checked)} />
+            Let signed-in teammates duplicate it as a template
+          </label>
+          <p className="hint mt-1">Search engines are asked not to index published pages.</p>
+        </>
+      ) : (
+        <p className="hint mt-1">{canManage ? 'Share a read-only copy with anyone, even outside the workspace.' : 'Only people with Full access can publish this page.'}</p>
+      )}
+    </div>
   );
 }

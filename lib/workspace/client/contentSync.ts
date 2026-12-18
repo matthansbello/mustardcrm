@@ -1,9 +1,15 @@
 'use client';
 
 import * as Y from 'yjs';
+import { HocuspocusProvider } from '@hocuspocus/provider';
 import { IndexeddbPersistence } from 'y-indexeddb';
 import { Awareness } from 'y-protocols/awareness';
+import { auth } from '@/lib/firebase/client';
 import { ApiError, wsApi } from './api';
+
+/** WebSocket URL of the Hocuspocus collab server (Phase 2). Empty → HTTP saves (ADR-005). */
+export const COLLAB_URL = process.env.NEXT_PUBLIC_COLLAB_URL || '';
+export const LIVE_COLLAB = !!COLLAB_URL;
 
 export type SyncStatus = 'loading' | 'saved' | 'saving' | 'unsaved' | 'offline' | 'error' | 'readonly';
 
@@ -19,8 +25,10 @@ const SERVER_ORIGIN = Symbol('server');
  *  - `refresh()` pulls the latest state when someone else saved (the page view calls it
  *    when the page's lastEditedAt changes).
  *
- * The Phase 2 Hocuspocus provider replaces `push`/`refresh` with a WebSocket while the
- * document, fragment name and IndexedDB cache stay the same.
+ * With NEXT_PUBLIC_COLLAB_URL set (Phase 2), a Hocuspocus provider replaces `push`/`refresh`:
+ * edits stream over a WebSocket, awareness carries live cursors, and the server closes the
+ * socket (code 4403) when access is revoked. The document, fragment name and IndexedDB
+ * cache are the same in both modes.
  */
 export class PageContentSync {
   readonly doc = new Y.Doc();
@@ -35,6 +43,10 @@ export class PageContentSync {
   private inFlight: Promise<void> | null = null;
   private listeners = new Set<(s: SyncStatus) => void>();
   private destroyed = false;
+  private provider: HocuspocusProvider | null = null;
+  private readOnlyScope = false;
+  /** True when edits stream through the collab server. */
+  readonly live = LIVE_COLLAB;
 
   constructor(
     private pageId: string,
@@ -61,6 +73,11 @@ export class PageContentSync {
       // IndexedDB unavailable (private mode): carry on with the server only.
     }
 
+    if (this.live) {
+      await this.connectLive();
+      return;
+    }
+
     try {
       const state = await wsApi.getContent(this.pageId);
       if (state.byteLength) Y.applyUpdate(this.doc, state, SERVER_ORIGIN);
@@ -78,6 +95,60 @@ export class PageContentSync {
 
     // Edits made offline in an earlier session are in IndexedDB but not on the server yet.
     if (this.canWrite && this.pendingUpdate().byteLength > 2) this.schedule();
+  }
+
+  /** Connect to the collab server; resolves after the first sync (or a short timeout when offline). */
+  private connectLive(): Promise<void> {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      };
+      setTimeout(() => {
+        if (!settled) this.updateLiveStatus();
+        done();
+      }, 4000);
+      this.provider = new HocuspocusProvider({
+        url: COLLAB_URL,
+        name: this.pageId,
+        document: this.doc,
+        awareness: this.awareness,
+        token: async () => (await auth.currentUser?.getIdToken()) || '',
+        onAuthenticated: ({ scope }) => {
+          this.readOnlyScope = scope === 'readonly';
+          this.updateLiveStatus();
+        },
+        onAuthenticationFailed: ({ reason }) => {
+          this.setStatus('error', /forbidden|not a member/i.test(reason) ? 'You don’t have access to this page.' : 'Could not connect to live editing.');
+          done();
+        },
+        onSynced: ({ state }) => {
+          this.updateLiveStatus();
+          if (state) done();
+        },
+        onStatus: () => this.updateLiveStatus(),
+        onUnsyncedChanges: () => this.updateLiveStatus(),
+        onClose: ({ event }) => {
+          if (event.code === 4403) {
+            this.setStatus('error', 'Your access to this page was removed.');
+            this.provider?.destroy();
+            this.provider = null;
+          }
+        },
+      });
+    });
+  }
+
+  private updateLiveStatus() {
+    const p = this.provider;
+    if (!p || this.destroyed || this.status === 'error') return;
+    const connected = p.isSynced && p.isAuthenticated;
+    if (!connected) this.setStatus('offline');
+    else if (!this.canWrite || this.readOnlyScope) this.setStatus('readonly');
+    else this.setStatus(p.hasUnsyncedChanges ? 'saving' : 'saved');
   }
 
   private handleUpdate = (_update: Uint8Array, origin: unknown) => {
@@ -113,7 +184,7 @@ export class PageContentSync {
 
   /** Send everything the server hasn't seen; apply the merged state it returns. */
   async push(): Promise<void> {
-    if (!this.canWrite || this.destroyed) return;
+    if (!this.canWrite || this.destroyed || this.live) return;
     if (this.inFlight) {
       await this.inFlight;
       if (this.pendingUpdate().byteLength <= 2) return;
@@ -152,7 +223,7 @@ export class PageContentSync {
 
   /** Pull the latest server state (someone else saved). Local unsaved edits are kept. */
   async refresh(): Promise<void> {
-    if (this.destroyed || this.inFlight) return;
+    if (this.destroyed || this.inFlight || this.live) return;
     try {
       const state = await wsApi.getContent(this.pageId);
       if (this.destroyed || !state.byteLength) return;
@@ -165,7 +236,9 @@ export class PageContentSync {
 
   async destroy() {
     if (this.destroyed) return;
-    if (this.canWrite && this.pendingUpdate().byteLength > 2) await this.push().catch(() => undefined);
+    if (!this.live && this.canWrite && this.pendingUpdate().byteLength > 2) await this.push().catch(() => undefined);
+    this.provider?.destroy();
+    this.provider = null;
     this.destroyed = true;
     if (this.timer) clearTimeout(this.timer);
     this.doc.off('update', this.handleUpdate);

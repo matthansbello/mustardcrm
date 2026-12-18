@@ -1,38 +1,35 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { CommentsExtension } from '@blocknote/core/comments';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from '@blocknote/core';
 import { withCollaboration } from '@blocknote/core/yjs';
-import { BlockNoteView, type Theme } from '@blocknote/mantine';
+import { BlockNoteView } from '@blocknote/mantine';
 import '@blocknote/mantine/style.css';
 import {
   getDefaultReactSlashMenuItems,
   SuggestionMenuController,
+  ThreadsSidebar,
   useCreateBlockNote,
   type DefaultReactSuggestionItem,
 } from '@blocknote/react';
 import { CalendarDays, FileText, Lightbulb, ListTree, Loader2, MonitorPlay, Table2, Link2 } from 'lucide-react';
 import { wsApi } from '@/lib/workspace/client/api';
 import { PageContentSync, type SyncStatus } from '@/lib/workspace/client/contentSync';
+import { markEditing } from '@/lib/workspace/client/presence';
+import { FirestoreThreadStore } from '@/lib/workspace/client/threadStore';
 import { useWorkspaceStore } from '@/lib/workspace/client/store';
 import { toast } from '@/lib/workspace/client/toast';
 import { pageHref } from '@/lib/workspace/client/tree';
 import { uploadPageFile } from '@/lib/workspace/client/upload';
 import { YDOC_FRAGMENT } from '@/lib/workspace/shared/config';
 import { workspaceSchema, type WorkspaceEditor } from './schema';
+import { MUSTARD_THEME } from './theme';
+import { CommentMarkOnly } from './commentMark';
 
-/** Brand theme: the CRM's flat dark tokens (globals.css), no gradients. */
-const MUSTARD_THEME: Theme = {
-  textColor: { primary: '#e8eaef', placeholder: '#6b7283', menu: '#e8eaef', tooltip: '#e8eaef', hovered: '#e8eaef', selected: '#ffffff', disabled: '#6b7283', muted: '#969dae', secondary: '#969dae' },
-  backgroundColor: { editor: 'transparent', menu: '#171a21', tooltip: '#1e222b', hovered: '#1e222b', selected: '#3b82f6', disabled: '#111419', muted: '#111419' },
-  border: { color: '#242833', colorStrong: '#333948' },
-  focusRing: { color: 'rgba(59, 130, 246, 0.6)' },
-  fontFamily: { default: 'var(--font-inter), system-ui, -apple-system, Segoe UI, Roboto, sans-serif' },
-  radius: { small: '6px', medium: '8px', large: '12px' },
-  shadow: { default: '0 12px 32px -8px rgba(0, 0, 0, 0.6)', subtle: '0 4px 12px -4px rgba(0,0,0,0.4)' },
-  accent: { color: '#3b82f6' },
-};
+
 
 const CURSOR_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#f43f5e', '#06b6d4'];
 
@@ -45,13 +42,20 @@ interface Props {
   onStatus?: (status: SyncStatus, error: string | null) => void;
   /** Receives the editor once mounted (e.g. for Markdown export); null on unmount. */
   onEditor?: (editor: WorkspaceEditor | null) => void;
+  /** Comment on text (inline comments). Editors can always comment. */
+  canComment?: boolean;
+  /** Where to render the comments sidebar (inline threads), when open. */
+  commentsSidebarEl?: HTMLElement | null;
+  commentsFilter?: 'open' | 'resolved' | 'all';
+  /** Receives the page's Yjs sync once loaded (version restore writes into its document). */
+  onSync?: (sync: PageContentSync | null) => void;
 }
 
 /** Loads the page's Yjs document, then mounts the editor bound to it. */
 export function PageEditor(props: Props) {
   const [sync, setSync] = useState<PageContentSync | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { pageId, editable, onStatus } = props;
+  const { pageId, editable, onStatus, onSync } = props;
 
   useEffect(() => {
     let alive = true;
@@ -61,6 +65,7 @@ export function PageEditor(props: Props) {
       .then(() => {
         if (alive) {
           setSync(s);
+          onSync?.(s);
           onStatus?.(s.status, s.error);
         }
       })
@@ -70,6 +75,7 @@ export function PageEditor(props: Props) {
       off();
       void s.destroy();
       setSync(null);
+      onSync?.(null);
     };
     // Re-create when edit rights change so the sync knows whether to push.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -91,7 +97,7 @@ export function PageEditor(props: Props) {
   return <BoundEditor {...props} sync={sync} />;
 }
 
-function BoundEditor({ pageId, workspaceId, editable, sync, onEditor }: Props & { sync: PageContentSync }) {
+function BoundEditor({ pageId, workspaceId, editable, sync, onEditor, canComment, commentsSidebarEl, commentsFilter }: Props & { sync: PageContentSync }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const member = useWorkspaceStore((s) => s.member);
@@ -103,9 +109,31 @@ function BoundEditor({ pageId, workspaceId, editable, sync, onEditor }: Props & 
     [member?.displayName, member?.uid]
   );
 
+  const commenting = !!(canComment || editable) && !!member;
+  // One thread store per page; editors may delete any thread, commenters only their own comments.
+  const threadStore = useMemo(
+    () => (commenting && member ? new FirestoreThreadStore(pageId, member.uid, editable ? 'editor' : 'comment') : null),
+    [commenting, member?.uid, pageId, editable] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  useEffect(() => () => threadStore?.destroy(), [threadStore]);
+
   const editor = useCreateBlockNote(
     withCollaboration({
       schema: workspaceSchema,
+      extensions: threadStore
+        ? [
+            CommentsExtension({
+              threadStore,
+              resolveUsers: async (ids: string[]) => {
+                const members = useWorkspaceStore.getState().members;
+                return ids.map((id) => {
+                  const m = members.find((x) => x.uid === id);
+                  return { id, username: m?.displayName || m?.email || 'Former member', avatarUrl: m?.photoURL || '' };
+                });
+              },
+            }),
+          ]
+        : [CommentMarkOnly],
       collaboration: {
         fragment: sync.doc.getXmlFragment(YDOC_FRAGMENT),
         user,
@@ -116,8 +144,20 @@ function BoundEditor({ pageId, workspaceId, editable, sync, onEditor }: Props & 
       tables: { splitCells: true, cellBackgroundColor: true, cellTextColor: true, headers: true },
       placeholders: { default: "Type '/' for commands, '@' to mention" },
     }),
-    [sync]
+    [sync, threadStore]
   ) as unknown as WorkspaceEditor;
+
+  // ?comment=<threadId>: open that inline thread.
+  const commentParam = searchParams.get('comment');
+  useEffect(() => {
+    if (!commentParam || !threadStore) return;
+    const t = setTimeout(() => {
+      // The extension is registered above; its typed accessor needs the factory.
+      const ext = editor.getExtension(CommentsExtension as never) as { selectThread?: (id: string, scroll?: boolean) => void } | undefined;
+      ext?.selectThread?.(commentParam, true);
+    }, 600);
+    return () => clearTimeout(t);
+  }, [commentParam, threadStore, editor]);
 
   useEffect(() => {
     onEditor?.(editor);
@@ -148,9 +188,14 @@ function BoundEditor({ pageId, workspaceId, editable, sync, onEditor }: Props & 
       theme={MUSTARD_THEME}
       slashMenu={false}
       className="ws-editor"
+      // Keystrokes, not onChange: remote edits also fire onChange.
+      onKeyDown={() => {
+        if (editable) markEditing(pageId);
+      }}
     >
       <SuggestionMenuController triggerCharacter="/" getItems={slashItems} />
       <SuggestionMenuController triggerCharacter="@" getItems={mentionItems} />
+      {threadStore && commentsSidebarEl && createPortal(<ThreadsSidebar filter={commentsFilter || 'open'} sort="position" />, commentsSidebarEl)}
     </BlockNoteView>
   );
 }

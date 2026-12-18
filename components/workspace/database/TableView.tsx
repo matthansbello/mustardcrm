@@ -9,6 +9,8 @@ import { calculate, calculationsFor, CALCULATION_LABEL, type QueryContext } from
 import type { CalculationType, Database, DatabaseView, PropertyDef, RowRecord } from '@/lib/workspace/shared/types';
 import { EditableValue, saveValue, isEditableProp } from './cells';
 import { AddPropertyMenu, PropertyHeaderMenu, PropertyTypeIcon } from './PropertyMenus';
+import { RowEditors } from './RowEditors';
+import { markEditing } from '@/lib/workspace/client/presence';
 
 const ROW_H = 36;
 const SELECT_W = 36;
@@ -181,6 +183,7 @@ export function TableView({ database, view, rows, ctx, editable, workspaceId, on
                   role="row"
                   aria-rowindex={item.index + 2}
                   className={`group grid border-b border-line text-sm ${isSel ? 'bg-accent-soft' : 'hover:bg-surface/70'}`}
+                  onKeyDown={() => editable && markEditing(row.id)}
                   style={{
                     gridTemplateColumns: template,
                     ...(virtualizer ? { position: 'absolute', top: 0, left: 0, right: 0, height: ROW_H, transform: `translateY(${item.start - (virtualizer.options.scrollMargin || 0)}px)` } : {}),
@@ -192,6 +195,11 @@ export function TableView({ database, view, rows, ctx, editable, workspaceId, on
                   {columns.map((p, ci) => (
                     <div key={p.id} role="gridcell" data-cell={`${item.index}:${ci}`} className="relative min-w-0 border-l border-line">
                       <EditableValue row={row} prop={p} database={database} ctx={ctx} workspaceId={workspaceId} editable={editable} className="h-full rounded-none" />
+                      {p.type === 'title' && (
+                        <span className="absolute right-1 top-1/2 -translate-y-1/2 group-hover:hidden">
+                          <RowEditors rowId={row.id} compact />
+                        </span>
+                      )}
                       {p.type === 'title' && (
                         <button
                           type="button"

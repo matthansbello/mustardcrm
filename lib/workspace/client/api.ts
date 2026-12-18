@@ -1,8 +1,27 @@
 'use client';
 
 import { auth } from '@/lib/firebase/client';
-import type { CreatePageInput, CreateRowsInput, PageActionInput } from '@/lib/workspace/shared/schemas';
-import type { Database, DatabaseView, Page, PageIcon, Teamspace, Workspace, WorkspaceMember } from '@/lib/workspace/shared/types';
+import type {
+  CommentActionInput,
+  CreatePageInput,
+  CreateRowsInput,
+  PageActionInput,
+  TeamspaceActionInput,
+  TeamspaceCreateInput,
+} from '@/lib/workspace/shared/schemas';
+import type {
+  CommentThread,
+  Database,
+  DatabaseView,
+  NotificationPrefs,
+  Page,
+  PageIcon,
+  PageVersion,
+  Teamspace,
+  Workspace,
+  WorkspaceMember,
+  WsComment,
+} from '@/lib/workspace/shared/types';
 
 export class ApiError extends Error {
   constructor(
@@ -111,4 +130,33 @@ export const wsApi = {
     }
     return new Uint8Array(await res.arrayBuffer());
   },
+
+  // --- Phase 2 ---------------------------------------------------------------
+
+  /** Yjs state of a content version. */
+  getVersion: async (pageId: string, versionId: string): Promise<Uint8Array> => {
+    const res = await fetch(`/api/ws/pages/${encodeURIComponent(pageId)}/versions/${encodeURIComponent(versionId)}`, { headers: await authHeader() });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new ApiError(data.error || 'Could not load that version.', res.status, data.code);
+    }
+    return new Uint8Array(await res.arrayBuffer());
+  },
+
+  snapshot: (pageId: string, label?: string, restoringVersionId?: string) =>
+    request<{ version: PageVersion | null }>(`/api/ws/pages/${encodeURIComponent(pageId)}`, { method: 'POST', body: JSON.stringify({ action: 'snapshot', label, restoringVersionId }) }),
+
+  comment: (input: CommentActionInput) =>
+    request<{ thread?: CommentThread; comment?: WsComment; ok?: true }>('/api/ws/comments', { method: 'POST', body: JSON.stringify(input) }),
+
+  createTeamspace: (input: TeamspaceCreateInput) =>
+    request<{ teamspace: Teamspace }>('/api/ws/teamspaces', { method: 'POST', body: JSON.stringify(input) }),
+
+  teamspaceAction: (teamspaceId: string, input: TeamspaceActionInput) =>
+    request<{ ok: true; teamspace?: Teamspace }>(`/api/ws/teamspaces/${encodeURIComponent(teamspaceId)}`, { method: 'POST', body: JSON.stringify(input) }),
+
+  setPreferences: (prefs: NotificationPrefs) => request<{ ok: true }>('/api/ws/me/preferences', { method: 'POST', body: JSON.stringify(prefs) }),
+
+  duplicatePublic: (token: string, subPageId?: string | null) =>
+    request<{ page: Page }>(`/api/share/${encodeURIComponent(token)}/duplicate${subPageId ? `?p=${encodeURIComponent(subPageId)}` : ''}`, { method: 'POST', body: '{}' }),
 };

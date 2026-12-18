@@ -1,0 +1,11 @@
+# Build context is the repo root; only the collab server and shared workspace code are needed.
+*
+!collab/package.json
+!collab/package-lock.json
+!collab/build.mjs
+!collab/tsconfig.json
+!collab/src
+!lib/workspace/shared
+!lib/workspace/core
+**/__tests__
+**/node_modules

@@ -50,6 +50,8 @@ export interface WorkspaceMember extends Audit {
   role: WorkspaceRole;
   teamspaceIds: string[];
   status: MemberStatus;
+  /** Server-written; see NotificationPrefs. */
+  notificationPrefs?: NotificationPrefs;
 }
 
 export type TeamspaceVisibility = 'open' | 'closed' | 'private';
@@ -61,8 +63,11 @@ export interface Teamspace extends Audit {
   description: string;
   visibility: TeamspaceVisibility;
   memberIds: string[];
+  /** Teamspace owners manage settings and members (workspace admins always can). */
+  ownerIds?: string[];
   defaultPageRole: PageRole;
   sortKey: string;
+  archivedAt?: ISODate | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -162,6 +167,8 @@ export interface Page extends Audit {
   lastEditedBy: string;
   /** Sequential number for `unique_id` properties (database rows only). */
   rowNumber?: number;
+  /** When the last automatic content version was taken (server-written). */
+  lastVersionAt?: ISODate | null;
 }
 
 /** Fields a client may change directly (enforced by firestore.rules). */
@@ -445,4 +452,171 @@ export interface UserPageRef {
   sortKey: string;
   createdAt: ISODate;
   updatedAt: ISODate;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2: collaboration (notionprd.md §3.4, §7)
+// ---------------------------------------------------------------------------
+
+/** Per-user notification settings, stored on the member doc (`notificationPrefs`). */
+export interface NotificationPrefs {
+  /** Email immediately for mentions and assignments. */
+  emailImmediate: boolean;
+  /** Hourly email digest for everything else (comments, replies, shares, reminders). */
+  emailDigest: boolean;
+  /** Types that never create in-app notifications. */
+  muted: NotificationType[];
+}
+
+export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = { emailImmediate: true, emailDigest: true, muted: [] };
+
+export type NotificationType = 'mention' | 'comment' | 'reply' | 'assigned' | 'reminder' | 'share' | 'automation' | 'ai_done' | 'access_request';
+
+/** ws_notifications/{id} — written by the server only. */
+export interface WsNotification {
+  id: string;
+  workspaceId: string;
+  recipientId: string;
+  type: NotificationType;
+  pageId: string | null;
+  actorId: string | null;
+  /** Short display data so the inbox renders without extra reads. */
+  payload: {
+    pageTitle?: string;
+    text?: string;
+    blockId?: string;
+    threadId?: string;
+    commentId?: string;
+    teamspaceId?: string;
+    [key: string]: unknown;
+  };
+  readAt: ISODate | null;
+  archivedAt: ISODate | null;
+  emailedAt: ISODate | null;
+  createdAt: ISODate;
+}
+
+export type ActivityKind =
+  | 'created'
+  | 'edited'
+  | 'property_changed'
+  | 'moved'
+  | 'commented'
+  | 'shared'
+  | 'published'
+  | 'trashed'
+  | 'restored'
+  | 'renamed'
+  | 'version_restored';
+
+/** ws_activity/{id}: the per-page "Updates" feed. */
+export interface Activity {
+  id: string;
+  workspaceId: string;
+  pageId: string;
+  actorId: string;
+  kind: ActivityKind;
+  /** e.g. { propertyId, name, from, to } or { title: { from, to } }. */
+  diff?: Record<string, unknown> | null;
+  at: ISODate;
+}
+
+/** ws_versions/{id}: a content snapshot in Storage (versions/{pageId}/{ts}.bin). */
+export interface PageVersion {
+  id: string;
+  workspaceId: string;
+  pageId: string;
+  storagePath: string;
+  createdAt: ISODate;
+  createdBy: string;
+  label: string | null;
+  sizeBytes: number;
+}
+
+export type AuditAction =
+  | 'page.shared'
+  | 'page.published'
+  | 'page.unpublished'
+  | 'page.trashed'
+  | 'page.restored'
+  | 'page.purged'
+  | 'page.exported'
+  | 'page.moved'
+  | 'member.joined'
+  | 'member.role_changed'
+  | 'member.suspended'
+  | 'teamspace.created'
+  | 'teamspace.updated'
+  | 'teamspace.member_added'
+  | 'teamspace.member_removed';
+
+/** ws_audit/{id}: workspace audit log, readable by admins. */
+export interface AuditEntry {
+  id: string;
+  workspaceId: string;
+  actorId: string;
+  action: AuditAction;
+  targetId: string | null;
+  targetTitle?: string | null;
+  details?: Record<string, unknown> | null;
+  at: ISODate;
+}
+
+/** ws_comment_threads/{threadId} */
+export interface CommentThread {
+  id: string;
+  workspaceId: string;
+  pageId: string;
+  /** inline: anchored by a comment mark in the Yjs doc; page: page-level discussion; property: on a row property. */
+  kind: 'inline' | 'page' | 'property';
+  propertyId?: string | null;
+  /** Text the thread was created on (inline), for the inbox and the comments panel. */
+  quote?: string | null;
+  resolved: boolean;
+  resolvedAt: ISODate | null;
+  resolvedBy: string | null;
+  commentCount: number;
+  participantIds: string[];
+  createdAt: ISODate;
+  createdBy: string;
+  updatedAt: ISODate;
+  deletedAt: ISODate | null;
+}
+
+/** ws_comments/{commentId} */
+export interface WsComment {
+  id: string;
+  workspaceId: string;
+  pageId: string;
+  threadId: string;
+  authorId: string;
+  /** BlockNote blocks (the comment editor's document). */
+  body: unknown;
+  /** Plain text of the body, for notifications and search. */
+  text: string;
+  mentions: string[];
+  /** emoji → uids */
+  reactions: Record<string, string[]>;
+  createdAt: ISODate;
+  updatedAt: ISODate;
+  deletedAt: ISODate | null;
+}
+
+/** ws_presence/{workspaceId}_{uid}: heartbeat for "who's online" and "X is editing". */
+export interface Presence {
+  workspaceId: string;
+  uid: string;
+  pageId: string | null;
+  /** True while the user is typing in the page or a row's properties. */
+  editing: boolean;
+  at: ISODate;
+}
+
+/** ws_page_stats/{pageId}: lightweight page analytics (server-written). */
+export interface PageStats {
+  pageId: string;
+  workspaceId: string;
+  views: number;
+  uniqueViewers: number;
+  lastViewedAt: ISODate | null;
 }

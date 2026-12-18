@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { BlockNoteSchema, defaultBlockSpecs, defaultInlineContentSpecs } from '@blocknote/core';
@@ -20,6 +20,18 @@ const DatabaseBlockView = dynamic(() => import('@/components/workspace/database/
     </div>
   ),
 });
+
+/**
+ * Set when rendering a page published to the web (/share/{token}). Custom blocks then use
+ * only what the public API returned — never the workspace store — so a public page can't
+ * reveal other pages, people or databases.
+ */
+export interface PublicRender {
+  /** Link for a published sub-page, or null when it isn't part of the published tree. */
+  hrefFor: (pageId: string) => string | null;
+  titleFor: (pageId: string) => string | null;
+}
+export const PublicRenderContext = createContext<PublicRender | null>(null);
 
 // ---------------------------------------------------------------------------
 // Callout
@@ -83,6 +95,21 @@ const Callout = createReactBlockSpec(
 // ---------------------------------------------------------------------------
 
 function PageLinkView({ pageId }: { pageId: string }) {
+  const pub = useContext(PublicRenderContext);
+  if (pub) {
+    const href = pub.hrefFor(pageId);
+    const title = pub.titleFor(pageId) || 'Page';
+    return href ? (
+      <Link href={href} className="ws-page-link my-0.5 flex w-full items-center gap-2 rounded-md px-1.5 py-1 font-medium text-fg hover:bg-surface-2">
+        <FileText className="h-[18px] w-[18px] text-fg-subtle" />
+        <span className="truncate border-b border-line-strong">{title}</span>
+      </Link>
+    ) : null;
+  }
+  return <WorkspacePageLink pageId={pageId} />;
+}
+
+function WorkspacePageLink({ pageId }: { pageId: string }) {
   const page = useWorkspaceStore((s) => s.pages[pageId]);
   const workspaceId = useWorkspaceStore((s) => s.workspace?.id || '');
   if (!pageId) return <span className="text-fg-subtle">Missing page</span>;
@@ -235,14 +262,21 @@ const TableOfContents = createReactBlockSpec(
 // Inline database / linked database view
 // ---------------------------------------------------------------------------
 
+function DatabaseBlockBody({ databaseId }: { databaseId: string }) {
+  if (useContext(PublicRenderContext)) {
+    return <p className="rounded-md border border-dashed border-line px-3 py-2 text-sm text-fg-subtle">Databases aren’t shown on published pages.</p>;
+  }
+  return (
+    <div contentEditable={false} className="ws-database-block w-full" onKeyDown={(e) => e.stopPropagation()} onPaste={(e) => e.stopPropagation()}>
+      {databaseId ? <DatabaseBlockView databaseId={databaseId} embedded /> : <p className="text-sm text-fg-subtle">Database missing</p>}
+    </div>
+  );
+}
+
 const DatabaseBlock = createReactBlockSpec(
   { type: 'database', propSchema: { databaseId: { default: '' } }, content: 'none' },
   {
-    render: ({ block }) => (
-      <div contentEditable={false} className="ws-database-block w-full" onKeyDown={(e) => e.stopPropagation()} onPaste={(e) => e.stopPropagation()}>
-        {block.props.databaseId ? <DatabaseBlockView databaseId={block.props.databaseId} embedded /> : <p className="text-sm text-fg-subtle">Database missing</p>}
-      </div>
-    ),
+    render: ({ block }) => <DatabaseBlockBody databaseId={block.props.databaseId} />,
   }
 );
 
@@ -250,7 +284,21 @@ const DatabaseBlock = createReactBlockSpec(
 // @mentions (people, pages, dates)
 // ---------------------------------------------------------------------------
 
-function MentionView({ kind, id, label }: { kind: string; id: string; label: string }) {
+function MentionView(props: { kind: string; id: string; label: string }) {
+  const pub = useContext(PublicRenderContext);
+  if (pub && props.kind !== 'date') {
+    const href = props.kind === 'page' ? pub.hrefFor(props.id) : null;
+    const text = props.kind === 'user' ? `@${props.label || 'someone'}` : pub.titleFor(props.id) || props.label || 'Page';
+    return href ? (
+      <Link href={href} className="ws-mention font-medium text-fg underline decoration-line-strong underline-offset-2">{text}</Link>
+    ) : (
+      <span className="ws-mention font-medium text-fg">{text}</span>
+    );
+  }
+  return <WorkspaceMentionView {...props} />;
+}
+
+function WorkspaceMentionView({ kind, id, label }: { kind: string; id: string; label: string }) {
   const page = useWorkspaceStore((s) => (kind === 'page' ? s.pages[id] : undefined));
   const member = useWorkspaceStore((s) => (kind === 'user' ? s.members.find((m) => m.uid === id) : undefined));
   const workspaceId = useWorkspaceStore((s) => s.workspace?.id || '');

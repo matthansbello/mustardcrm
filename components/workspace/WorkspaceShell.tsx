@@ -6,6 +6,7 @@ import { useParams, usePathname, useRouter } from 'next/navigation';
 import { AlertTriangle, Loader2, Menu } from 'lucide-react';
 import { LogoMark } from '@/components/brand/Logo';
 import { createAndOpen } from '@/lib/workspace/client/actions';
+import { usePresenceHeartbeat } from '@/lib/workspace/client/presence';
 import { useWorkspaceStore } from '@/lib/workspace/client/store';
 import { privateRoots } from '@/lib/workspace/client/tree';
 import { keyAfter, lastKey } from '@/lib/workspace/shared/sortKey';
@@ -30,6 +31,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const [helpOpen, setHelpOpen] = useState(false);
 
   useEffect(() => start(), [start]);
+  usePresenceHeartbeat();
   useEffect(() => setNavOpen(false), [pathname]);
 
   // The URL's workspace id must be the user's workspace (single-workspace deployment).

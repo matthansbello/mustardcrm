@@ -3,7 +3,9 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
-import { ChevronDown, ChevronUp, Maximize2, Trash2, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Maximize2, MessageSquarePlus, Trash2, X } from 'lucide-react';
+import { PropertyCommentComposer } from '@/components/workspace/page/Discussions';
+import { markEditing } from '@/lib/workspace/client/presence';
 import { PageEditor } from '@/components/workspace/editor/PageEditor';
 import { trashWithUndo } from '@/lib/workspace/client/actions';
 import { toast } from '@/lib/workspace/client/toast';
@@ -77,8 +79,24 @@ export function TitleField({
 }
 
 /** The property list shown above a row's content (peek and full page). */
-export function RowProperties({ page, database, ctx, editable }: { page: Page; database: Database; ctx: QueryContext; editable: boolean }) {
+export function RowProperties({
+  page,
+  database,
+  ctx,
+  editable,
+  canComment = false,
+  onCommented,
+}: {
+  page: Page;
+  database: Database;
+  ctx: QueryContext;
+  editable: boolean;
+  /** Shows a comment button per property (comments land in the page's comments panel). */
+  canComment?: boolean;
+  onCommented?: () => void;
+}) {
   const workspaceId = useWorkspaceStore((s) => s.workspace?.id || '');
+  const [commenting, setCommenting] = useState<string | null>(null);
   const row = toRowRecord(page);
   const props = database.propertyOrder
     .map((id) => database.properties[id])
@@ -86,13 +104,34 @@ export function RowProperties({ page, database, ctx, editable }: { page: Page; d
   return (
     <dl className="space-y-0.5">
       {props.map((p) => (
-        <div key={p.id} className="grid grid-cols-[minmax(120px,160px)_1fr] items-start gap-2 text-sm">
+        <div key={p.id} className="group grid grid-cols-[minmax(120px,160px)_1fr] items-start gap-2 text-sm">
           <dt className="flex h-8 items-center gap-1.5 truncate text-fg-muted">
             <PropertyTypeIcon type={p.type} />
             <span className="truncate">{p.name}</span>
           </dt>
-          <dd className="min-w-0">
-            <EditableValue row={row} prop={p} database={database} ctx={ctx} workspaceId={workspaceId} editable={editable} wrap placeholder="Empty" />
+          <dd className="flex min-w-0 items-start gap-1" onKeyDown={() => editable && markEditing(page.id)}>
+            <div className="min-w-0 flex-1">
+              <EditableValue row={row} prop={p} database={database} ctx={ctx} workspaceId={workspaceId} editable={editable} wrap placeholder="Empty" />
+              {commenting === p.id && (
+                <div className="mt-1 max-w-md">
+                  <PropertyCommentComposer pageId={page.id} propertyId={p.id} onDone={() => {
+                      setCommenting(null);
+                      onCommented?.();
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+            {canComment && (
+              <button
+                type="button"
+                aria-label={`Comment on ${p.name}`}
+                className="btn btn-ghost btn-icon btn-sm mt-1 h-6 w-6 opacity-0 focus:opacity-100 group-hover:opacity-100"
+                onClick={() => setCommenting((c) => (c === p.id ? null : p.id))}
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5" />
+              </button>
+            )}
           </dd>
         </div>
       ))}

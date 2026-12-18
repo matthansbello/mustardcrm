@@ -30,6 +30,7 @@ import {
 import { keyBetween } from '@/lib/workspace/shared/sortKey';
 import type { Database, DatabaseView, Page, PropertyDef, PropertyValue, RowRecord } from '@/lib/workspace/shared/types';
 import { PersonChip, PropertyValueView } from './cells';
+import { RowEditors } from './RowEditors';
 
 /** Property a board groups by: the view's choice, else the first status/select/person. */
 export function boardGroupProperty(database: Database, view: DatabaseView): PropertyDef | null {
@@ -206,6 +207,9 @@ function BoardCard({ row, page, props, ctx, editable, onOpen, dragging }: { row:
       className={`relative rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${dragging ? 'opacity-30' : 'hover:[&>div]:border-line-strong'}`}
     >
       {drop.isOver && <span className="absolute -top-1.5 left-1 right-1 h-0.5 rounded bg-accent" />}
+      <span className="absolute right-1.5 top-1.5 z-10">
+        <RowEditors rowId={row.id} compact />
+      </span>
       <CardBody row={row} page={page} props={props} ctx={ctx} />
     </div>
   );
@@ -227,6 +231,7 @@ export function ListView({ database, view, rows, pagesById, ctx, editable, onOpe
               <button type="button" onClick={() => onOpenRow(r.id)} className="group flex min-h-10 w-full items-center gap-3 px-3 py-1.5 text-left hover:bg-surface/70">
                 <PageIcon icon={page?.icon} size={16} />
                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg">{r.title || <span className="text-fg-subtle">Untitled</span>}</span>
+                <RowEditors rowId={r.id} />
                 <span className="hidden min-w-0 max-w-[55%] items-center justify-end gap-3 overflow-hidden sm:flex">
                   {shown
                     .filter((p) => !isEmptyValue(getRowValue(r, p), p))

@@ -7,8 +7,8 @@
     "node": "24"
   },
   "scripts": {
-    "build": "tsc",
-    "build:watch": "tsc --watch",
+    "typecheck": "tsc --noEmit -p .",
+    "build": "npm run typecheck && node build.mjs",
     "deploy": "firebase deploy --only functions:workspace"
   },
   "dependencies": {
@@ -17,6 +17,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.19.2",
+    "esbuild": "^0.25.12",
     "typescript": "^7.0.2"
   }
 }

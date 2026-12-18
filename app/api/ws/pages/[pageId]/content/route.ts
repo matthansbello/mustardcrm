@@ -1,7 +1,8 @@
-import { getWsContext, handle, HttpError, nowIso } from '@/lib/workspace/server/context';
-import { deriveContent, loadSnapshot, mergeUpdate } from '@/lib/workspace/server/content';
+import { afterContentSaved } from '@/lib/workspace/core/afterSave';
+import { coreEnvFromProcess } from '@/lib/workspace/core/records';
+import { getWsContext, handle, HttpError } from '@/lib/workspace/server/context';
+import { loadSnapshot, mergeUpdate, wsBucket } from '@/lib/workspace/server/content';
 import { assertCanEdit, assertCanView, loadPage } from '@/lib/workspace/server/pages';
-import { COLLECTIONS } from '@/lib/workspace/shared/config';
 
 type Params = { params: Promise<{ pageId: string }> };
 
@@ -18,7 +19,10 @@ export async function GET(request: Request, { params }: Params) {
   });
 }
 
-/** PUT: body is a Yjs update. Merges it, refreshes derived metadata, returns the merged state. */
+/**
+ * PUT: body is a Yjs update. Merges it, refreshes derived metadata (versions, mentions,
+ * Updates feed) and returns the merged state. Used when the collab server isn't configured.
+ */
 export async function PUT(request: Request, { params }: Params) {
   return handle('content.put', async () => {
     const { pageId } = await params;
@@ -26,24 +30,12 @@ export async function PUT(request: Request, { params }: Params) {
     const page = await loadPage(ctx, pageId);
     assertCanEdit(ctx, page);
     if (page.deletedAt) throw new HttpError(409, 'This page is in the trash.', 'trashed');
+    if (page.archivedAt) throw new HttpError(409, 'This page is archived.', 'archived');
     if (page.locked) throw new HttpError(423, 'This page is locked.', 'locked');
 
     const update = new Uint8Array(await request.arrayBuffer());
     const { doc, state, changed } = await mergeUpdate(ctx, pageId, update);
-
-    if (changed) {
-      const derived = deriveContent(doc);
-      const now = nowIso();
-      await ctx.db.collection(COLLECTIONS.pages).doc(pageId).update({
-        plainTextPreview: derived.plainTextPreview,
-        linkedPageIds: derived.linkedPageIds,
-        mentionedUserIds: derived.mentionedUserIds,
-        lastEditedAt: now,
-        lastEditedBy: ctx.uid,
-        updatedAt: now,
-        updatedBy: ctx.uid,
-      });
-    }
+    if (changed) await afterContentSaved(coreEnvFromProcess(ctx.db), wsBucket(ctx), { page, uid: ctx.uid, doc, state });
     return new Response(Buffer.from(state), { headers: { ...BINARY, 'X-Ws-Changed': changed ? '1' : '0' } });
   });
 }

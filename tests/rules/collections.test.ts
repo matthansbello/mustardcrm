@@ -91,8 +91,9 @@ describe('ws_members', () => {
 
 // ---------------------------------------------------------------------------
 describe('ws_teamspaces', () => {
+  // Members list with the visibility filter (private teamspaces are hidden; see phase2.test.ts).
   const list = (uid: string | null, ws = W) =>
-    getDocs(query(collection(fs(env, uid), 'ws_teamspaces'), where('workspaceId', '==', ws)));
+    getDocs(query(collection(fs(env, uid), 'ws_teamspaces'), where('workspaceId', '==', ws), where('visibility', 'in', ['open', 'closed'])));
 
   it('active members can list and get', async () => {
     for (const uid of [U.owner, U.admin, U.alice, U.gus]) await assertSucceeds(list(uid));

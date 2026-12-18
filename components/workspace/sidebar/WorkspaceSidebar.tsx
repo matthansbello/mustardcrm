@@ -3,7 +3,8 @@
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { ArrowLeft, ChevronDown, Home, Keyboard, Lock, Plus, Search, Settings, Table2, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Boxes, ChevronDown, Home, Inbox, Keyboard, Lock, Plus, Search, Settings, Table2, Trash2, X } from 'lucide-react';
+import { useUnreadCount } from '@/lib/workspace/client/collabHooks';
 import { LogoMark } from '@/components/brand/Logo';
 import { Avatar } from '@/components/ui/Avatar';
 import { MenuItem, Popover, usePopover } from '@/components/workspace/ui/Popover';
@@ -41,7 +42,12 @@ export function WorkspaceSidebar({ open, onClose, onQuickFind, onShortcuts }: Pr
     [favorites, pages]
   );
   const privatePages = useMemo(() => privateRoots(pages, uid), [pages, uid]);
-  const sortedTeamspaces = useMemo(() => [...teamspaces].sort(bySortKey), [teamspaces]);
+  const unread = useUnreadCount();
+  // Only teamspaces you belong to appear here; browse the rest from Teamspaces.
+  const sortedTeamspaces = useMemo(
+    () => teamspaces.filter((t) => !t.archivedAt && (member?.teamspaceIds || []).includes(t.id)).sort(bySortKey),
+    [teamspaces, member?.teamspaceIds]
+  );
 
   const navigate = (href: string) => {
     router.push(href);
@@ -51,7 +57,7 @@ export function WorkspaceSidebar({ open, onClose, onQuickFind, onShortcuts }: Pr
   const newPage = (parent: ParentRef, roots: Page[], kind: 'page' | 'database' = 'page') =>
     createAndOpen(navigate, parent, { kind, sortKey: keyAfter(lastKey(roots)) });
 
-  const NavLink = ({ href, icon: Icon, label, exact }: { href: string; icon: typeof Home; label: string; exact?: boolean }) => {
+  const NavLink = ({ href, icon: Icon, label, exact, badge }: { href: string; icon: typeof Home; label: string; exact?: boolean; badge?: number }) => {
     const active = exact ? pathname === href : pathname?.startsWith(href);
     return (
       <Link
@@ -64,6 +70,11 @@ export function WorkspaceSidebar({ open, onClose, onQuickFind, onShortcuts }: Pr
       >
         <Icon className={`h-4 w-4 ${active ? 'text-accent-fg' : ''}`} strokeWidth={1.75} />
         {label}
+        {!!badge && (
+          <span className="ml-auto rounded-full bg-accent px-1.5 text-[11px] font-semibold leading-[18px] text-white" aria-label={`${badge} unread`}>
+            {badge > 99 ? '99+' : badge}
+          </span>
+        )}
       </Link>
     );
   };
@@ -94,6 +105,7 @@ export function WorkspaceSidebar({ open, onClose, onQuickFind, onShortcuts }: Pr
           <span className="kbd ml-auto">⌘K</span>
         </button>
         <NavLink href={`/w/${wsId}`} icon={Home} label="Home" exact />
+        <NavLink href={`/w/${wsId}/inbox`} icon={Inbox} label="Inbox" badge={unread} />
         <NavLink href={`/w/${wsId}/settings`} icon={Settings} label="Settings & members" />
       </div>
 
@@ -149,6 +161,7 @@ export function WorkspaceSidebar({ open, onClose, onQuickFind, onShortcuts }: Pr
       </nav>
 
       <div className="space-y-0.5 border-t border-line px-3 py-2">
+        {member?.role !== 'guest' && <NavLink href={`/w/${wsId}/teamspaces`} icon={Boxes} label="Teamspaces" />}
         <NavLink href={`/w/${wsId}/trash`} icon={Trash2} label="Trash" />
         <button
           type="button"

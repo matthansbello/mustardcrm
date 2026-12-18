@@ -1,7 +1,11 @@
 import { NextResponse } from 'next/server';
-import { getWsContext, handle, readJson } from '@/lib/workspace/server/context';
+import { recordActivity, recordAudit } from '@/lib/workspace/core/records';
+import { afterPermissionsChanged, publishPage, recordView, snapshotVersion } from '@/lib/workspace/server/collab';
+import { getWsContext, handle, readJson, type WsContext } from '@/lib/workspace/server/context';
 import {
+  assertCanView,
   duplicatePage,
+  loadPage,
   movePage,
   purgePage,
   restorePage,
@@ -10,12 +14,21 @@ import {
   trashPage,
 } from '@/lib/workspace/server/pages';
 import { pageActionSchema } from '@/lib/workspace/shared/schemas';
+import type { ActivityKind, AuditAction, Page } from '@/lib/workspace/shared/types';
 
 type Params = { params: Promise<{ pageId: string }> };
 
+/** Audit + Updates feed entries for an action; failures never fail the action itself. */
+async function track(ctx: WsContext, page: Pick<Page, 'id' | 'title'>, audit: AuditAction | null, activity: ActivityKind | null, details?: Record<string, unknown>) {
+  await Promise.all([
+    audit ? recordAudit(ctx.db, { workspaceId: ctx.workspaceId, actorId: ctx.uid, action: audit, targetId: page.id, targetTitle: page.title, details }) : null,
+    activity ? recordActivity(ctx.db, { workspaceId: ctx.workspaceId, pageId: page.id, actorId: ctx.uid, kind: activity, diff: details ?? null }) : null,
+  ]).catch((err) => console.error('[ws] track', err));
+}
+
 /**
  * POST /api/ws/pages/{pageId} with `{ action, ... }`: every page operation that touches
- * server-only fields (ancestry, ACL, trash state).
+ * server-only fields (ancestry, ACL, trash state, publishing, versions, analytics).
  */
 export async function POST(request: Request, { params }: Params) {
   return handle('pages.action', async () => {
@@ -23,25 +36,53 @@ export async function POST(request: Request, { params }: Params) {
     const ctx = await getWsContext(request);
     const input = await readJson(request, (d) => pageActionSchema.parse(d));
     switch (input.action) {
-      case 'move':
-        return NextResponse.json({ page: await movePage(ctx, pageId, input.parent, input.sortKey) });
+      case 'move': {
+        const page = await movePage(ctx, pageId, input.parent, input.sortKey);
+        await track(ctx, page, 'page.moved', 'moved', { parent: input.parent });
+        return NextResponse.json({ page });
+      }
       case 'duplicate':
         return NextResponse.json({ page: await duplicatePage(ctx, pageId) }, { status: 201 });
-      case 'trash':
+      case 'trash': {
+        const before = await loadPage(ctx, pageId);
         await trashPage(ctx, pageId);
+        await track(ctx, before, 'page.trashed', 'trashed');
         return NextResponse.json({ ok: true });
-      case 'restore':
-        return NextResponse.json({ page: await restorePage(ctx, pageId) });
+      }
+      case 'restore': {
+        const page = await restorePage(ctx, pageId);
+        await track(ctx, page, 'page.restored', 'restored');
+        return NextResponse.json({ page });
+      }
       case 'archive':
       case 'unarchive':
         await setArchived(ctx, pageId, input.action === 'archive');
         return NextResponse.json({ ok: true });
-      case 'purge':
-        return NextResponse.json({ deleted: await purgePage(ctx, pageId) });
-      case 'permissions':
-        return NextResponse.json({
-          page: await setPermissions(ctx, pageId, input.explicitPermissions, input.inheritPermissions),
-        });
+      case 'purge': {
+        const before = await loadPage(ctx, pageId);
+        const deleted = await purgePage(ctx, pageId);
+        await track(ctx, before, 'page.purged', null, { deleted });
+        return NextResponse.json({ deleted });
+      }
+      case 'permissions': {
+        const before = await loadPage(ctx, pageId);
+        const page = await setPermissions(ctx, pageId, input.explicitPermissions, input.inheritPermissions);
+        await afterPermissionsChanged(ctx, before, page).catch((err) => console.error('[ws] share side effects', err));
+        return NextResponse.json({ page });
+      }
+      case 'publish':
+        return NextResponse.json({ page: await publishPage(ctx, pageId, input.enabled, input.allowDuplicate ?? false) });
+      case 'logExport': {
+        const page = await loadPage(ctx, pageId);
+        assertCanView(ctx, page);
+        await track(ctx, page, 'page.exported', null, { format: input.format });
+        return NextResponse.json({ ok: true });
+      }
+      case 'snapshot':
+        return NextResponse.json({ version: await snapshotVersion(ctx, pageId, input.label, input.restoringVersionId) }, { status: 201 });
+      case 'view':
+        await recordView(ctx, pageId);
+        return NextResponse.json({ ok: true });
     }
   });
 }

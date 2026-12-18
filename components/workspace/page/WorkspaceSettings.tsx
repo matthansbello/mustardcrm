@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ExternalLink, Search, Settings } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
+import { AuditLog, NotificationSettings } from './SettingsSections';
 import { useWorkspaceStore } from '@/lib/workspace/client/store';
 import { APP_NAME } from '@/lib/workspace/shared/config';
 import { bySortKey } from '@/lib/workspace/shared/sortKey';
@@ -53,6 +54,8 @@ export function WorkspaceSettings() {
         </dl>
       </section>
 
+      <NotificationSettings />
+
       <section className="card mt-4 p-5">
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="text-sm font-semibold text-fg">Members · {members.filter((m) => m.status === 'active').length}</h2>
@@ -99,8 +102,12 @@ export function WorkspaceSettings() {
             </li>
           ))}
         </ul>
-        <p className="hint mt-2">More teamspaces and per-teamspace membership arrive in a later phase.</p>
+        <Link href={`/w/${workspace.id}/teamspaces`} className="btn btn-secondary btn-sm mt-3">
+          Browse & manage teamspaces
+        </Link>
       </section>
+
+      {isAdmin && <AuditLog />}
     </div>
   );
 }

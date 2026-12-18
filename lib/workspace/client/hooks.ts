@@ -14,7 +14,7 @@ import {
 } from 'firebase/firestore';
 import { db, auth } from '@/lib/firebase/client';
 import { COLLECTIONS } from '@/lib/workspace/shared/config';
-import { canEdit, effectiveRole, memberToken } from '@/lib/workspace/shared/permissions';
+import { canEdit, effectiveRole, memberToken, roleAtLeast } from '@/lib/workspace/shared/permissions';
 import type {
   Database,
   DatabaseView,
@@ -115,7 +115,7 @@ export function useRows(databaseId: string | null | undefined, token: Principal 
 }
 
 /** The current user's role on a page, and convenience flags. */
-export function usePageAccess(page: Page | null | undefined): { role: PageRole | null; canEdit: boolean; isAdmin: boolean } {
+export function usePageAccess(page: Page | null | undefined): { role: PageRole | null; canEdit: boolean; canComment: boolean; isAdmin: boolean } {
   const principals = useWorkspaceStore((s) => s.principals);
   const wsRole = useWorkspaceStore((s) => s.member?.role);
   return useMemo(() => {
@@ -123,6 +123,7 @@ export function usePageAccess(page: Page | null | undefined): { role: PageRole |
     return {
       role,
       canEdit: !!page && canEdit(page, principals) && !page.deletedAt,
+      canComment: !!page && roleAtLeast(role, 'can_comment') && !page.deletedAt,
       isAdmin: wsRole === 'owner' || wsRole === 'admin',
     };
   }, [page, principals, wsRole]);

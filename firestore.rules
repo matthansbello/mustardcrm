@@ -210,7 +210,13 @@ service cloud.firestore {
     }
 
     match /ws_teamspaces/{teamspaceId} {
-      allow get, list: if isAuthenticated() && wsIsMember(resource.data.workspaceId);
+      // Private teamspaces are visible to their members and workspace admins only.
+      // Every teamspace has `visibility` (bootstrap/create set it). Don't use
+      // data.get('visibility', default) here: list queries then pass unfiltered.
+      allow get, list: if isAuthenticated() && wsIsMember(resource.data.workspaceId)
+        && (resource.data.visibility != 'private'
+            || request.auth.uid in resource.data.memberIds
+            || wsMember(resource.data.workspaceId).role in ['owner', 'admin']);
       allow write: if false;
     }
 
@@ -307,6 +313,60 @@ service cloud.firestore {
     match /ws_activity/{activityId} {
       allow get, list: if isAuthenticated() && wsCanRead(wsPage(resource.data.pageId));
       allow write: if false;
+    }
+
+    // --- Phase 2: collaboration ---------------------------------------------
+
+    // Content versions, comment threads and comments: readable with the page,
+    // written only by the server (routes / collab server).
+    match /ws_versions/{versionId} {
+      allow get, list: if isAuthenticated() && wsCanRead(wsPage(resource.data.pageId));
+      allow write: if false;
+    }
+    match /ws_comment_threads/{threadId} {
+      // Queries must filter on pageId.
+      allow get, list: if isAuthenticated() && wsCanRead(wsPage(resource.data.pageId));
+      allow write: if false;
+    }
+    match /ws_comments/{commentId} {
+      // Queries must filter on pageId.
+      allow get, list: if isAuthenticated() && wsCanRead(wsPage(resource.data.pageId));
+      allow write: if false;
+    }
+    match /ws_page_stats/{pageId} {
+      allow get: if isAuthenticated() && wsCanRead(wsPage(pageId));
+      allow list, write: if false;
+    }
+
+    // Presence heartbeat: {workspaceId}_{uid}. Any active member can see who is
+    // online; each person writes only their own document.
+    match /ws_presence/{presenceId} {
+      // Queries must filter on workspaceId.
+      allow get, list: if isAuthenticated() && wsIsMember(resource.data.workspaceId);
+      allow create, update: if isAuthenticated()
+        && presenceId == request.resource.data.workspaceId + '_' + request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && wsIsMember(request.resource.data.workspaceId)
+        && request.resource.data.keys().hasOnly(['workspaceId', 'uid', 'pageId', 'editing', 'at'])
+        && (request.resource.data.pageId == null || request.resource.data.pageId is string)
+        && request.resource.data.editing is bool
+        && request.resource.data.at is string;
+      allow delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
+    }
+
+    // Workspace audit log: admins only.
+    match /ws_audit/{entryId} {
+      allow get, list: if isAuthenticated()
+        && wsIsMember(resource.data.workspaceId)
+        && wsMember(resource.data.workspaceId).role in ['owner', 'admin'];
+      allow write: if false;
+    }
+
+    match /ws_page_viewers/{docId} {
+      allow read, write: if false;
+    }
+    match /ws_mail/{docId} {
+      allow read, write: if false;
     }
 
     // Server-only workspace collections (Admin SDK). Listed so the intent is explicit;

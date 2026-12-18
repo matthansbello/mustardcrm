@@ -1,4 +1,5 @@
 import 'server-only';
+import { FieldValue } from 'firebase-admin/firestore';
 import { APP_NAME, COLLECTIONS, DEFAULT_TIMEZONE, GENERAL_TEAMSPACE_SUFFIX } from '@/lib/workspace/shared/config';
 import { memberToken, principalsFor, workspaceRoleFromCrm } from '@/lib/workspace/shared/permissions';
 import { keyAfter } from '@/lib/workspace/shared/sortKey';
@@ -92,7 +93,7 @@ export async function bootstrapWorkspace(ctx: WsContext): Promise<{
         icon: '🏠',
         description: 'Shared with everyone at MustardHQ.',
         visibility: 'open',
-        memberIds: [],
+        memberIds: [uid],
         defaultPageRole: 'can_edit',
         sortKey: keyAfter(null),
         createdAt: now,
@@ -136,6 +137,10 @@ export async function bootstrapWorkspace(ctx: WsContext): Promise<{
     };
     // `principals` lets security rules match teamspace tokens with hasAny().
     tx.set(memberRef, { ...member, principals: principalsFor(uid, workspaceId, role, teamspaceIds) });
+    // Keep the General teamspace's member list in step (Phase 2 teamspace UI lists it).
+    if (generalSnap.exists && !(general.memberIds || []).includes(uid) && teamspaceIds.includes(general.id)) {
+      tx.update(generalRef, { memberIds: FieldValue.arrayUnion(uid) });
+    }
     return { workspace, member, general };
   });
 
