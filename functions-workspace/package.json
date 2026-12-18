@@ -1,0 +1,22 @@
+{
+  "name": "mustard-workspace-functions",
+  "description": "Cloud Functions for Mustard Workspace (codebase \"workspace\"). Kept apart from the CRM's functions so the two deploy independently.",
+  "private": true,
+  "main": "lib/index.js",
+  "engines": {
+    "node": "24"
+  },
+  "scripts": {
+    "build": "tsc",
+    "build:watch": "tsc --watch",
+    "deploy": "firebase deploy --only functions:workspace"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.5.0",
+    "firebase-functions": "^7.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^7.0.2"
+  }
+}

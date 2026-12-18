@@ -4,15 +4,15 @@
  * also the URLs you give Google on the OAuth consent screen.
  */
 export const LEGAL = {
-  productName: 'Mustard',
+  productName: 'Mustard CRM',
   /** Registered legal name of the business operating Mustard. */
-  companyName: '[Company legal name]',
+  companyName: 'Mustard Innovations and Technologies Limited',
   /** Registered business address. */
-  companyAddress: '[Registered business address]',
+  companyAddress: 'Jos, Nigeria',
   /** Inbox that receives privacy requests and legal notices. */
-  contactEmail: '[privacy@yourdomain.com]',
+  contactEmail: 'tech@mustardhq.org',
   /** e.g. "England and Wales", "the State of Delaware". */
-  governingLaw: '[Governing law jurisdiction]',
+  governingLaw: 'NDPA 2023, Nigeria',
   /** Bump this whenever either document changes. */
-  lastUpdated: 'November 10, 2026',
+  lastUpdated: 'December 19, 2026',
 };

@@ -28,5 +28,8 @@ export const config = {
     '/team/:path*',
     '/settings/:path*',
     '/onboarding/:path*',
+    // Mustard Workspace
+    '/workspace',
+    '/w/:path*',
   ],
 };

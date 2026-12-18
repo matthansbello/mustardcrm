@@ -1,0 +1,161 @@
+/*
+ * Mustard Workspace — page layout and BlockNote overrides in the CRM brand
+ * (flat dark surfaces, Inter body, Bricolage Grotesque headings, blue accent; no gradients).
+ * Colours are literal copies of the @theme tokens in app/globals.css.
+ */
+
+/* ---- Page columns ------------------------------------------------------- */
+
+/* BlockNote pads its content by 54px each side for the drag handle; the title column
+   matches that so text lines up. */
+.ws-page-column {
+  width: 100%;
+  max-width: calc(720px + 108px);
+  margin-inline: auto;
+  padding-inline: 54px;
+}
+.ws-editor-column {
+  width: 100%;
+  max-width: calc(720px + 108px);
+  margin-inline: auto;
+}
+.ws-database-column {
+  width: 100%;
+  max-width: 1200px;
+  margin-inline: auto;
+  padding-inline: 54px;
+}
+@media (max-width: 640px) {
+  .ws-page-column,
+  .ws-database-column {
+    padding-inline: 20px;
+  }
+  .ws-editor .bn-editor {
+    padding-inline: 20px !important;
+  }
+}
+
+/* ---- Editor ----------------------------------------------------------------- */
+
+.ws-editor .bn-editor {
+  background: transparent;
+  color: #e8eaef;
+  font-size: 16px;
+  line-height: 1.65;
+  padding-bottom: 6rem;
+}
+.ws-editor .bn-editor [data-content-type='heading'] h1,
+.ws-editor .bn-editor [data-content-type='heading'] h2,
+.ws-editor .bn-editor [data-content-type='heading'] h3 {
+  font-family: var(--font-display), var(--font-inter), system-ui, sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #e8eaef;
+}
+.ws-editor .bn-editor [data-content-type='heading'][data-level='1'] h1 {
+  font-size: 1.875rem;
+}
+.ws-editor .bn-editor [data-content-type='heading'][data-level='2'] h2 {
+  font-size: 1.5rem;
+}
+.ws-editor .bn-editor [data-content-type='heading'][data-level='3'] h3 {
+  font-size: 1.2rem;
+}
+.ws-editor .bn-editor a {
+  color: #93c5fd;
+  text-decoration: underline;
+  text-decoration-color: #333948;
+  text-underline-offset: 2px;
+}
+.ws-editor .bn-editor a:hover {
+  text-decoration-color: #93c5fd;
+}
+.ws-editor .bn-editor code {
+  background: #1e222b;
+  border: 1px solid #242833;
+  border-radius: 4px;
+  padding: 0.05em 0.3em;
+  font-size: 0.88em;
+  color: #fca5a5;
+}
+.ws-editor .bn-editor pre,
+.ws-editor .bn-editor [data-content-type='codeBlock'] > div {
+  background: #111419 !important;
+  border: 1px solid #242833;
+  border-radius: 8px;
+}
+.ws-editor .bn-editor pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: #e8eaef;
+}
+.ws-editor .bn-editor blockquote,
+.ws-editor .bn-editor [data-content-type='quote'] blockquote {
+  border-left: 3px solid #333948;
+  color: #e8eaef;
+}
+.ws-editor .bn-editor hr {
+  border-color: #242833;
+}
+.ws-editor .bn-editor table {
+  border-color: #242833;
+}
+.ws-editor .bn-editor th,
+.ws-editor .bn-editor td {
+  border-color: #242833 !important;
+}
+.ws-editor .bn-editor th {
+  background: #171a21;
+}
+.ws-editor .bn-inline-content:has(> .ProseMirror-trailingBreak:only-child)::before {
+  color: #6b7283;
+}
+.ws-editor .bn-side-menu .mantine-UnstyledButton-root:hover {
+  background: #1e222b;
+}
+
+/* Custom blocks fill the block width and don't inherit the editor's text colour oddly. */
+.ws-callout p {
+  margin: 0;
+}
+.ws-database-block {
+  margin-block: 0.5rem;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.ws-mention {
+  white-space: nowrap;
+}
+
+/* Popovers rendered by BlockNote (slash menu, link toolbar) */
+.bn-container .bn-suggestion-menu,
+.bn-container .bn-toolbar {
+  border: 1px solid #242833;
+}
+
+/* ?block=<id> deep links: briefly highlight the target block. */
+@keyframes ws-block-flash {
+  0%,
+  40% {
+    background-color: rgba(59, 130, 246, 0.18);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+.ws-block-flash > .bn-block-content {
+  border-radius: 6px;
+  animation: ws-block-flash 2.4s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-block-flash > .bn-block-content {
+    animation: none;
+    background-color: rgba(59, 130, 246, 0.18);
+  }
+}
+
+/* Database grids inside the editor shouldn't pick up prose spacing. */
+.ws-database input[type='checkbox'] {
+  accent-color: #3b82f6;
+}

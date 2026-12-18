@@ -10,6 +10,8 @@ dist/
 
 # Cloud Functions build output
 functions/lib/
+functions-workspace/lib/
+functions-workspace/node_modules/
 functions/.runtimeconfig.json
 
 # Environment & secrets

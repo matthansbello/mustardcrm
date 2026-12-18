@@ -15,6 +15,7 @@ import {
   ChevronsUpDown,
   X,
   Mail,
+  NotebookText,
   type LucideIcon,
 } from 'lucide-react';
 import { useAuthStore } from '@/lib/store/useAuthStore';
@@ -32,6 +33,8 @@ const NAV: { label: string; items: { name: string; href: string; icon: LucideIco
       { name: 'Companies', href: '/companies', icon: Building2 },
       { name: 'Deals', href: '/deals', icon: SquareKanban },
       { name: 'Sequences', href: '/sequences', icon: Mails },
+      // Mustard Workspace (docs, wikis, project databases) — see docs/crm-integration.md.
+      { name: 'Docs & wiki', href: '/workspace', icon: NotebookText },
     ],
   },
   {

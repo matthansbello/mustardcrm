@@ -1,0 +1,272 @@
+'use client';
+
+import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useWindowVirtualizer } from '@tanstack/react-virtual';
+import { Maximize2, Plus, Trash2 } from 'lucide-react';
+import { MenuItem, Popover } from '@/components/workspace/ui/Popover';
+import { updateView } from '@/lib/workspace/client/hooks';
+import { calculate, calculationsFor, CALCULATION_LABEL, type QueryContext } from '@/lib/workspace/shared/query';
+import type { CalculationType, Database, DatabaseView, PropertyDef, RowRecord } from '@/lib/workspace/shared/types';
+import { EditableValue, saveValue, isEditableProp } from './cells';
+import { AddPropertyMenu, PropertyHeaderMenu, PropertyTypeIcon } from './PropertyMenus';
+
+const ROW_H = 36;
+const SELECT_W = 36;
+const ADD_W = 44;
+const MIN_W = 80;
+const defaultWidth = (p: PropertyDef) => (p.type === 'title' ? 280 : p.type === 'checkbox' ? 100 : 180);
+
+interface Props {
+  database: Database;
+  view: DatabaseView;
+  rows: RowRecord[];
+  ctx: QueryContext;
+  editable: boolean;
+  workspaceId: string;
+  onOpenRow: (id: string) => void;
+  onNewRow: () => void;
+  onDeleteRows: (ids: string[]) => void;
+}
+
+export function TableView({ database, view, rows, ctx, editable, workspaceId, onOpenRow, onNewRow, onDeleteRows }: Props) {
+  const columns = useMemo(() => {
+    const ids = [database.titlePropertyId, ...view.visibleProperties.filter((id) => id !== database.titlePropertyId)];
+    return ids.map((id) => database.properties[id]).filter((p): p is PropertyDef => !!p);
+  }, [database, view.visibleProperties]);
+
+  // Local widths while dragging; persisted on pointer up.
+  const [widths, setWidths] = useState<Record<string, number>>({});
+  const widthOf = useCallback((p: PropertyDef) => widths[p.id] ?? view.propertyWidths?.[p.id] ?? defaultWidth(p), [widths, view.propertyWidths]);
+  const template = `${SELECT_W}px ${columns.map((c) => `${widthOf(c)}px`).join(' ')} ${ADD_W}px`;
+  const totalWidth = SELECT_W + ADD_W + columns.reduce((n, c) => n + widthOf(c), 0);
+
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [menu, setMenu] = useState<{ prop: PropertyDef; anchor: HTMLElement } | null>(null);
+  const [addAnchor, setAddAnchor] = useState<HTMLElement | null>(null);
+
+  const startResize = (prop: PropertyDef, e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startW = widthOf(prop);
+    let latest = startW;
+    const move = (ev: PointerEvent) => {
+      latest = Math.max(MIN_W, Math.min(800, startW + ev.clientX - startX));
+      setWidths((w) => ({ ...w, [prop.id]: latest }));
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      if (editable) void updateView(view.id, { propertyWidths: { ...(view.propertyWidths || {}), [prop.id]: latest } }).catch(() => undefined);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  // --- Keyboard navigation between cells -------------------------------------
+  const gridRef = useRef<HTMLDivElement>(null);
+  const focusCell = (r: number, c: number) => {
+    gridRef.current?.querySelector<HTMLElement>(`[data-cell="${r}:${c}"] [tabindex], [data-cell="${r}:${c}"] button, [data-cell="${r}:${c}"]`)?.focus();
+  };
+  const onGridKey = (e: React.KeyboardEvent) => {
+    const cell = (e.target as HTMLElement).closest<HTMLElement>('[data-cell]');
+    if (!cell || (e.target as HTMLElement).tagName === 'INPUT' || (e.target as HTMLElement).tagName === 'TEXTAREA') return;
+    const [r, c] = cell.dataset.cell!.split(':').map(Number);
+    const moves: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+    if (moves[e.key]) {
+      e.preventDefault();
+      const [dr, dc] = moves[e.key];
+      const nr = Math.max(0, Math.min(rows.length - 1, r + dr));
+      const nc = Math.max(0, Math.min(columns.length - 1, c + dc));
+      virtualizer?.scrollToIndex(nr);
+      requestAnimationFrame(() => focusCell(nr, nc));
+    } else if ((e.key === 'Backspace' || e.key === 'Delete') && editable) {
+      const prop = columns[c];
+      if (prop && prop.type !== 'title' && isEditableProp(prop)) {
+        e.preventDefault();
+        void saveValue(rows[r], prop, null);
+      }
+    }
+  };
+
+  // --- Virtualisation (only for large tables; small ones render plainly) ---------
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+  useLayoutEffect(() => {
+    setScrollMargin(bodyRef.current ? bodyRef.current.getBoundingClientRect().top + window.scrollY : 0);
+  }, [rows.length]);
+  const virtualize = rows.length > 100;
+  const v = useWindowVirtualizer({ count: rows.length, estimateSize: () => ROW_H, overscan: 12, scrollMargin, enabled: virtualize });
+  const virtualizer = virtualize ? v : null;
+  const items = virtualizer ? virtualizer.getVirtualItems() : rows.map((_, index) => ({ index, start: index * ROW_H, key: index }));
+
+  const allSelected = rows.length > 0 && selected.size === rows.length;
+  const toggleRow = (id: string) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+
+  return (
+    <div className="relative">
+      {selected.size > 0 && (
+        <div className="sticky top-12 z-20 mb-2 flex items-center gap-2 rounded-lg border border-line bg-surface-2 px-3 py-1.5 text-sm shadow-popover lg:top-2">
+          <span className="text-fg">{selected.size} selected</span>
+          {editable && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm text-rose-300"
+              onClick={() => {
+                onDeleteRows([...selected]);
+                setSelected(new Set());
+              }}
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Delete
+            </button>
+          )}
+          <button type="button" className="btn btn-ghost btn-sm ml-auto" onClick={() => setSelected(new Set())}>
+            Clear selection
+          </button>
+        </div>
+      )}
+
+      <div className="overflow-x-auto rounded-lg border border-line" role="grid" aria-rowcount={rows.length + 1} aria-colcount={columns.length} ref={gridRef} onKeyDown={onGridKey}>
+        <div style={{ width: totalWidth, minWidth: '100%' }}>
+          {/* Header */}
+          <div role="row" className="grid border-b border-line bg-surface-2/60 text-[12px] text-fg-muted" style={{ gridTemplateColumns: template }}>
+            <div role="columnheader" className="flex items-center justify-center">
+              <input
+                type="checkbox"
+                aria-label="Select all rows"
+                checked={allSelected}
+                onChange={() => setSelected(allSelected ? new Set() : new Set(rows.map((r) => r.id)))}
+                className="opacity-60 hover:opacity-100"
+              />
+            </div>
+            {columns.map((p) => (
+              <div key={p.id} role="columnheader" className="group relative flex h-9 min-w-0 items-center border-l border-line">
+                <button type="button" onClick={(e) => setMenu({ prop: p, anchor: e.currentTarget })} className="flex h-full min-w-0 flex-1 items-center gap-1.5 px-2 text-left hover:bg-surface-3">
+                  <PropertyTypeIcon type={p.type} />
+                  <span className="truncate">{p.name}</span>
+                </button>
+                <span
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label={`Resize ${p.name}`}
+                  onPointerDown={(e) => startResize(p, e)}
+                  className="absolute -right-1 top-0 z-10 h-full w-2 cursor-col-resize opacity-0 group-hover:opacity-100 hover:bg-accent/40"
+                />
+              </div>
+            ))}
+            <div className="flex items-center justify-center border-l border-line">
+              {editable && (
+                <button type="button" aria-label="Add a property" onClick={(e) => setAddAnchor(e.currentTarget)} className="btn btn-ghost btn-icon btn-sm">
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Body */}
+          <div ref={bodyRef} style={{ height: virtualizer ? virtualizer.getTotalSize() : undefined, position: 'relative' }}>
+            {items.map((item) => {
+              const row = rows[item.index];
+              if (!row) return null;
+              const isSel = selected.has(row.id);
+              return (
+                <div
+                  key={row.id}
+                  role="row"
+                  aria-rowindex={item.index + 2}
+                  className={`group grid border-b border-line text-sm ${isSel ? 'bg-accent-soft' : 'hover:bg-surface/70'}`}
+                  style={{
+                    gridTemplateColumns: template,
+                    ...(virtualizer ? { position: 'absolute', top: 0, left: 0, right: 0, height: ROW_H, transform: `translateY(${item.start - (virtualizer.options.scrollMargin || 0)}px)` } : {}),
+                  }}
+                >
+                  <div className="flex items-center justify-center">
+                    <input type="checkbox" aria-label="Select row" checked={isSel} onChange={() => toggleRow(row.id)} className={isSel ? '' : 'opacity-0 group-hover:opacity-60'} />
+                  </div>
+                  {columns.map((p, ci) => (
+                    <div key={p.id} role="gridcell" data-cell={`${item.index}:${ci}`} className="relative min-w-0 border-l border-line">
+                      <EditableValue row={row} prop={p} database={database} ctx={ctx} workspaceId={workspaceId} editable={editable} className="h-full rounded-none" />
+                      {p.type === 'title' && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenRow(row.id)}
+                          className="absolute right-1 top-1/2 hidden -translate-y-1/2 items-center gap-1 rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[11px] text-fg-muted hover:text-fg group-hover:flex"
+                        >
+                          <Maximize2 className="h-3 w-3" /> Open
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  <div className="border-l border-line" />
+                </div>
+              );
+            })}
+          </div>
+
+          {editable && (
+            <button type="button" onClick={onNewRow} className="flex h-9 w-full items-center gap-2 border-b border-line px-3 text-sm text-fg-subtle hover:bg-surface/70 hover:text-fg">
+              <Plus className="h-3.5 w-3.5" /> New
+            </button>
+          )}
+
+          {/* Footer calculations */}
+          <div className="grid text-[12px] text-fg-subtle" style={{ gridTemplateColumns: template }}>
+            <div />
+            {columns.map((p) => (
+              <CalculationCell key={p.id} prop={p} rows={rows} ctx={ctx} view={view} editable={editable} />
+            ))}
+            <div />
+          </div>
+        </div>
+      </div>
+
+      {menu && <PropertyHeaderMenu anchor={menu.anchor} onClose={() => setMenu(null)} database={database} view={view} prop={menu.prop} editable={editable} />}
+      {addAnchor && <AddPropertyMenu anchor={addAnchor} onClose={() => setAddAnchor(null)} database={database} view={view} />}
+    </div>
+  );
+}
+
+function CalculationCell({ prop, rows, ctx, view, editable }: { prop: PropertyDef; rows: RowRecord[]; ctx: QueryContext; view: DatabaseView; editable: boolean }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const calc: CalculationType = view.calculations?.[prop.id] || 'none';
+  const result = useMemo(() => (calc === 'none' ? null : calculate(rows, prop, calc, ctx)), [calc, rows, prop, ctx]);
+  return (
+    <>
+      <button
+        type="button"
+        disabled={!editable && calc === 'none'}
+        onClick={(e) => editable && setAnchor(e.currentTarget)}
+        className={`flex h-8 min-w-0 items-center justify-end gap-1 px-2 text-right hover:bg-surface/70 ${calc === 'none' ? 'opacity-0 hover:opacity-100' : ''}`}
+      >
+        {calc === 'none' ? (
+          'Calculate'
+        ) : (
+          <>
+            <span className="truncate uppercase tracking-wide">{CALCULATION_LABEL[calc]}</span>
+            <span className="text-fg">{result?.display}</span>
+          </>
+        )}
+      </button>
+      <Popover open={!!anchor} anchor={anchor} onClose={() => setAnchor(null)} width={200} side="top">
+        {calculationsFor(prop).map((c) => (
+          <MenuItem
+            key={c}
+            active={c === calc}
+            onClick={() => {
+              setAnchor(null);
+              void updateView(view.id, { calculations: { ...(view.calculations || {}), [prop.id]: c } });
+            }}
+          >
+            {c === 'none' ? 'None' : CALCULATION_LABEL[c]}
+          </MenuItem>
+        ))}
+      </Popover>
+    </>
+  );
+}

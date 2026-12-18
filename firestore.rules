@@ -133,5 +133,192 @@ service cloud.firestore {
         allow read, write: if false;
       }
     }
+
+    // =======================================================================
+    // END OF CRM RULES. Everything above is the CRM's and must not change
+    // because of the workspace. Everything below is Mustard Workspace (ws_*).
+    // =======================================================================
+
+    // =======================================================================
+    // MUSTARD WORKSPACE (ws_*): see notionprd.md §4 and docs/decisions.md.
+    //
+    // - Membership: ws_members/{workspaceId}_{uid}, written only by the server.
+    // - Pages carry a server-computed ACL, flattened into `aclReaders` (any
+    //   access) and `aclWriters` (owners + editors). Entries are uids or group
+    //   tokens: 'ws:{workspaceId}:member' (every non-guest member) and
+    //   'ts:{teamspaceId}' (matched through the member doc's `principals`).
+    // - Clients can never create/delete pages or write acl, ancestorIds,
+    //   computed or plainTextPreview: page create/move/share/trash run in
+    //   server routes (Admin SDK) that bypass these rules.
+    // =======================================================================
+
+    function wsMemberPath(ws) {
+      return /databases/$(database)/documents/ws_members/$(ws + '_' + request.auth.uid);
+    }
+
+    function wsMember(ws) {
+      return get(wsMemberPath(ws)).data;
+    }
+
+    function wsIsMember(ws) {
+      return isAuthenticated()
+        && exists(wsMemberPath(ws))
+        && wsMember(ws).status == 'active';
+    }
+
+    function wsMemberToken(ws) {
+      return 'ws:' + ws + ':member';
+    }
+
+    // True if any principal the caller acts as appears in `list`.
+    function wsHasPrincipal(ws, list) {
+      return request.auth.uid in list
+        || (wsMember(ws).role != 'guest' && wsMemberToken(ws) in list)
+        || list.hasAny(wsMember(ws).get('principals', []));
+    }
+
+    function wsCanRead(page) {
+      return wsIsMember(page.workspaceId) && wsHasPrincipal(page.workspaceId, page.aclReaders);
+    }
+
+    function wsCanWrite(page) {
+      return wsIsMember(page.workspaceId) && wsHasPrincipal(page.workspaceId, page.aclWriters);
+    }
+
+    function wsPage(pageId) {
+      return get(/databases/$(database)/documents/ws_pages/$(pageId)).data;
+    }
+
+    function wsChanged() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // If the write touches updatedBy / lastEditedBy, it must name the caller.
+    function wsStampsCaller() {
+      return (!('updatedBy' in wsChanged()) || request.resource.data.updatedBy == request.auth.uid)
+        && (!('lastEditedBy' in wsChanged()) || request.resource.data.lastEditedBy == request.auth.uid);
+    }
+
+    match /ws_workspaces/{workspaceId} {
+      allow get: if wsIsMember(workspaceId);
+      allow list, write: if false;
+    }
+
+    match /ws_members/{memberId} {
+      allow get, list: if isAuthenticated() && wsIsMember(resource.data.workspaceId);
+      allow write: if false;
+    }
+
+    match /ws_teamspaces/{teamspaceId} {
+      allow get, list: if isAuthenticated() && wsIsMember(resource.data.workspaceId);
+      allow write: if false;
+    }
+
+    match /ws_pages/{pageId} {
+      allow get, list: if isAuthenticated() && wsCanRead(resource.data);
+      allow create, delete: if false;
+      allow update: if isAuthenticated()
+        && wsCanWrite(resource.data)
+        && resource.data.deletedAt == null
+        && wsChanged().hasOnly([
+          'title', 'icon', 'cover', 'properties', 'sortKey', 'locked',
+          'updatedAt', 'updatedBy', 'lastEditedAt', 'lastEditedBy'
+        ])
+        // A locked page only accepts unlocking.
+        && (resource.data.locked != true
+            || (wsChanged().hasOnly(['locked', 'updatedAt', 'updatedBy']) && request.resource.data.locked == false))
+        && request.resource.data.title is string
+        && request.resource.data.title.size() <= 2000
+        && request.resource.data.properties is map
+        && request.resource.data.locked is bool
+        && wsStampsCaller();
+    }
+
+    match /ws_databases/{databaseId} {
+      // Read by id (get) only: the container page decides access.
+      allow get: if isAuthenticated() && wsCanRead(wsPage(resource.data.containerPageId));
+      allow list, create, delete: if false;
+      allow update: if isAuthenticated()
+        && wsCanWrite(wsPage(resource.data.containerPageId))
+        && wsChanged().hasOnly([
+          'title', 'description', 'properties', 'propertyOrder', 'defaultTemplateId',
+          'updatedAt', 'updatedBy'
+        ])
+        && request.resource.data.properties is map
+        && request.resource.data.propertyOrder is list
+        && request.resource.data.properties[resource.data.titlePropertyId].type == 'title'
+        && wsStampsCaller();
+    }
+
+    match /ws_views/{viewId} {
+      // Queries must filter on containerPageId (and databaseId) so the rule can be proven.
+      allow get, list: if isAuthenticated() && wsCanRead(wsPage(resource.data.containerPageId));
+      allow create: if isAuthenticated()
+        && request.resource.data.id == viewId
+        && wsCanWrite(wsPage(request.resource.data.containerPageId))
+        && get(/databases/$(database)/documents/ws_databases/$(request.resource.data.databaseId)).data.containerPageId
+            == request.resource.data.containerPageId
+        && request.resource.data.workspaceId == wsPage(request.resource.data.containerPageId).workspaceId
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.type in ['table', 'board', 'list', 'calendar', 'timeline', 'gallery', 'chart', 'form'];
+      allow update: if isAuthenticated()
+        && wsCanWrite(wsPage(resource.data.containerPageId))
+        && !wsChanged().hasAny(['id', 'workspaceId', 'databaseId', 'containerPageId', 'createdAt', 'createdBy'])
+        && request.resource.data.type in ['table', 'board', 'list', 'calendar', 'timeline', 'gallery', 'chart', 'form']
+        && wsStampsCaller();
+      allow delete: if isAuthenticated() && wsCanWrite(wsPage(resource.data.containerPageId));
+    }
+
+    // Per-user favourites and recents: {uid}_{pageId}, readable only by their owner.
+    match /ws_favorites/{refId} {
+      // Queries must filter on uid == me AND workspaceId == W.
+      allow get, list, delete: if isAuthenticated()
+        && resource.data.uid == request.auth.uid
+        && wsIsMember(resource.data.workspaceId);
+      allow create, update: if isAuthenticated()
+        && request.resource.data.uid == request.auth.uid
+        && refId == request.auth.uid + '_' + request.resource.data.pageId
+        && wsIsMember(request.resource.data.workspaceId);
+    }
+
+    match /ws_recents/{refId} {
+      // Queries must filter on uid == me AND workspaceId == W.
+      allow get, list, delete: if isAuthenticated()
+        && resource.data.uid == request.auth.uid
+        && wsIsMember(resource.data.workspaceId);
+      allow create, update: if isAuthenticated()
+        && request.resource.data.uid == request.auth.uid
+        && refId == request.auth.uid + '_' + request.resource.data.pageId
+        && wsIsMember(request.resource.data.workspaceId);
+    }
+
+    match /ws_notifications/{notificationId} {
+      // Queries must filter on recipientId == me AND workspaceId == W (suspended members lose access).
+      allow get, list: if isAuthenticated()
+        && resource.data.recipientId == request.auth.uid
+        && wsIsMember(resource.data.workspaceId);
+      allow update: if isAuthenticated()
+        && resource.data.recipientId == request.auth.uid
+        && wsIsMember(resource.data.workspaceId)
+        && wsChanged().hasOnly(['readAt', 'archivedAt']);
+      allow create, delete: if false;
+    }
+
+    match /ws_activity/{activityId} {
+      allow get, list: if isAuthenticated() && wsCanRead(wsPage(resource.data.pageId));
+      allow write: if false;
+    }
+
+    // Server-only workspace collections (Admin SDK). Listed so the intent is explicit;
+    // anything not matched above is denied by default anyway.
+    match /ws_secrets_oauth/{docId} {
+      allow read, write: if false;
+    }
+    match /ws_automation_runs/{docId} {
+      allow read, write: if false;
+    }
+    match /ws_ai_usage/{docId} {
+      allow read, write: if false;
+    }
   }
 }

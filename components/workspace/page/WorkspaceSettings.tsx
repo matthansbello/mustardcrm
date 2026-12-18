@@ -1,0 +1,106 @@
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { ExternalLink, Search, Settings } from 'lucide-react';
+import { Avatar } from '@/components/ui/Avatar';
+import { useWorkspaceStore } from '@/lib/workspace/client/store';
+import { APP_NAME } from '@/lib/workspace/shared/config';
+import { bySortKey } from '@/lib/workspace/shared/sortKey';
+import type { WorkspaceRole } from '@/lib/workspace/shared/types';
+
+const ROLE_LABEL: Record<WorkspaceRole, string> = { owner: 'Owner', admin: 'Admin', member: 'Member', guest: 'Guest' };
+const ROLE_BADGE: Record<WorkspaceRole, string> = { owner: 'badge-blue', admin: 'badge-blue', member: 'badge-neutral', guest: 'badge-amber' };
+
+/**
+ * Workspace settings (Phase 1, read-only): membership mirrors the Mustard CRM team, so people
+ * and roles are managed in the CRM's Team page (docs/crm-integration.md).
+ */
+export function WorkspaceSettings() {
+  const { workspace, members, teamspaces, member } = useWorkspaceStore();
+  const [q, setQ] = useState('');
+
+  useEffect(() => {
+    document.title = `Settings · ${APP_NAME}`;
+  }, []);
+
+  const shown = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    const order: Record<string, number> = { owner: 0, admin: 1, member: 2, guest: 3 };
+    return members
+      .filter((m) => !s || `${m.displayName} ${m.email}`.toLowerCase().includes(s))
+      .sort((a, b) => order[a.role] - order[b.role] || (a.displayName || a.email).localeCompare(b.displayName || b.email));
+  }, [members, q]);
+
+  if (!workspace) return null;
+  const isAdmin = member?.role === 'owner' || member?.role === 'admin';
+
+  return (
+    <div className="mx-auto w-full max-w-3xl px-4 py-10 sm:px-8">
+      <h1 className="flex items-center gap-2 font-display text-2xl font-bold text-fg">
+        <Settings className="h-5 w-5 text-fg-muted" /> Settings & members
+      </h1>
+
+      <section className="card mt-6 p-5">
+        <h2 className="text-sm font-semibold text-fg">Workspace</h2>
+        <dl className="mt-3 grid grid-cols-[140px_1fr] gap-y-2 text-sm">
+          <dt className="text-fg-muted">Name</dt>
+          <dd className="text-fg">{workspace.name}</dd>
+          <dt className="text-fg-muted">Time zone</dt>
+          <dd className="text-fg">{workspace.settings?.timezone || '—'}</dd>
+          <dt className="text-fg-muted">Your role</dt>
+          <dd className="text-fg">{member ? ROLE_LABEL[member.role] : '—'}</dd>
+        </dl>
+      </section>
+
+      <section className="card mt-4 p-5">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="text-sm font-semibold text-fg">Members · {members.filter((m) => m.status === 'active').length}</h2>
+          {isAdmin && (
+            <Link href="/team" className="btn btn-secondary btn-sm ml-auto">
+              Manage in CRM Team <ExternalLink className="h-3.5 w-3.5" />
+            </Link>
+          )}
+        </div>
+        <p className="hint mt-1">
+          Everyone on the Mustard CRM team is a workspace member. CRM admins are workspace admins; deactivating someone in the CRM suspends them here on their next visit.
+        </p>
+        <div className="relative mt-4">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-subtle" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search members" aria-label="Search members" className="input pl-9" />
+        </div>
+        <ul className="mt-3 divide-y divide-line">
+          {shown.map((m) => (
+            <li key={m.uid} className="flex items-center gap-3 py-2.5">
+              <Avatar name={m.displayName} email={m.email} src={m.photoURL || undefined} size="sm" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm text-fg">{m.displayName || m.email}</p>
+                <p className="truncate text-[12px] text-fg-subtle">{m.email}</p>
+              </div>
+              {m.status !== 'active' && <span className="badge badge-neutral capitalize">{m.status}</span>}
+              <span className={`badge ${ROLE_BADGE[m.role]}`}>{ROLE_LABEL[m.role]}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="card mt-4 p-5">
+        <h2 className="text-sm font-semibold text-fg">Teamspaces</h2>
+        <ul className="mt-3 divide-y divide-line">
+          {[...teamspaces].sort(bySortKey).map((t) => (
+            <li key={t.id} className="flex items-center gap-3 py-2.5 text-sm">
+              <span aria-hidden className="text-lg">{t.icon || '🏢'}</span>
+              <div className="min-w-0 flex-1">
+                <p className="text-fg">{t.name}</p>
+                <p className="text-[12px] text-fg-subtle">
+                  {t.visibility === 'open' ? 'Open to every member' : t.visibility === 'closed' ? 'Visible, join by invite' : 'Private'} · {t.memberIds.length || 'All'} members
+                </p>
+              </div>
+            </li>
+          ))}
+        </ul>
+        <p className="hint mt-2">More teamspaces and per-teamspace membership arrive in a later phase.</p>
+      </section>
+    </div>
+  );
+}

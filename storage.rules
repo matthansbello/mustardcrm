@@ -23,5 +23,52 @@ service firebase.storage {
       allow read: if belongsToOrg(orgId);
       allow write: if false;
     }
+
+    // =====================================================================
+    // END OF CRM RULES. Everything below is Mustard Workspace.
+    // =====================================================================
+
+    function wsMemberDoc(ws) {
+      return firestore.get(/databases/(default)/documents/ws_members/$(ws + '_' + request.auth.uid)).data;
+    }
+
+    function wsHas(ws, list) {
+      return request.auth.uid in list
+        || (wsMemberDoc(ws).role != 'guest' && ('ws:' + ws + ':member') in list)
+        || list.hasAny(wsMemberDoc(ws).get('principals', []));
+    }
+
+    function wsPageDoc(pageId) {
+      return firestore.get(/databases/(default)/documents/ws_pages/$(pageId)).data;
+    }
+
+    function wsActive(ws) {
+      return isAuthenticated()
+        && firestore.exists(/databases/(default)/documents/ws_members/$(ws + '_' + request.auth.uid))
+        && wsMemberDoc(ws).status == 'active';
+    }
+
+    // Files embedded in pages: uploads/{workspaceId}/{pageId}/{fileName}
+    match /uploads/{workspaceId}/{pageId}/{fileName} {
+      allow read: if wsActive(workspaceId)
+        && wsPageDoc(pageId).workspaceId == workspaceId
+        && wsHas(workspaceId, wsPageDoc(pageId).aclReaders);
+      allow create: if wsActive(workspaceId)
+        && wsPageDoc(pageId).workspaceId == workspaceId
+        && wsHas(workspaceId, wsPageDoc(pageId).aclWriters)
+        && wsPageDoc(pageId).deletedAt == null
+        && request.resource.size < 50 * 1024 * 1024
+        // No HTML/SVG/JS: anything a browser would execute from the storage domain.
+        && request.resource.contentType.matches('image/(png|jpeg|gif|webp|avif|heic)|video/.*|audio/.*|application/pdf|text/plain|text/csv|text/markdown|application/zip|application/json|application/msword|application/vnd\\..*');
+      allow update, delete: if false;
+    }
+
+    // Yjs snapshots and version history: server (Admin SDK) only.
+    match /ydocs/{allPaths=**} {
+      allow read, write: if false;
+    }
+    match /versions/{allPaths=**} {
+      allow read, write: if false;
+    }
   }
 }

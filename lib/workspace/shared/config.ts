@@ -1,0 +1,79 @@
+/**
+ * Workspace-wide constants. Pure module: safe to import from the browser, Next.js
+ * route handlers, Cloud Functions and the (future) collab server.
+ */
+
+/** Product name. Keep every user-facing mention of the workspace product behind this constant. */
+export const APP_NAME = 'Mustard Workspace';
+
+/**
+ * The single workspace MustardHQ runs today. It deliberately reuses the CRM's shared
+ * organization id (MUSTARD_WORKSPACE_ID, default `org_mustard`) so CRM members map 1:1
+ * to workspace members. See docs/decisions.md (ADR-003).
+ */
+export const DEFAULT_WORKSPACE_ID =
+  process.env.NEXT_PUBLIC_MUSTARD_WORKSPACE_ID || process.env.MUSTARD_WORKSPACE_ID || 'org_mustard';
+
+/** Prefix for every Firestore collection the workspace owns (never collides with the CRM). */
+export const WS_PREFIX = 'ws_';
+
+export const COLLECTIONS = {
+  workspaces: 'ws_workspaces',
+  members: 'ws_members',
+  teamspaces: 'ws_teamspaces',
+  pages: 'ws_pages',
+  databases: 'ws_databases',
+  views: 'ws_views',
+  favorites: 'ws_favorites',
+  recents: 'ws_recents',
+  activity: 'ws_activity',
+  notifications: 'ws_notifications',
+} as const;
+
+/** Default teamspace every workspace member belongs to (created on bootstrap). */
+export const GENERAL_TEAMSPACE_SUFFIX = 'general';
+
+export const DEFAULT_TIMEZONE = 'Africa/Lagos';
+
+/** Max upload size for files in pages (bytes). Mirrored in storage.rules. */
+export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+/** Pages stay in Trash this long before the purge job deletes them. */
+export const TRASH_RETENTION_DAYS = 30;
+
+/** Databases up to this size are queried client-side with the shared query engine. */
+export const CLIENT_QUERY_ROW_LIMIT = 5000;
+
+/** Characters kept in `plainTextPreview`. */
+export const PREVIEW_CHARS = 500;
+
+/** Characters of full text kept for search (`searchText`). */
+export const SEARCH_TEXT_CHARS = 50_000;
+
+/** Yjs fragment name holding a page's blocks. */
+export const YDOC_FRAGMENT = 'blocks';
+
+/** Storage path of a page's latest merged Yjs state. */
+export const ydocSnapshotPath = (pageId: string) => `ydocs/${pageId}/snapshot.bin`;
+
+/** Storage folder for files uploaded into a page. */
+export const uploadFolder = (workspaceId: string, pageId: string) => `uploads/${workspaceId}/${pageId}`;
+
+/** Hosts allowed in the web-embed block (iframe allowlist, see §10 Security). */
+export const EMBED_HOST_ALLOWLIST = [
+  'www.youtube.com',
+  'youtube.com',
+  'youtu.be',
+  'www.youtube-nocookie.com',
+  'www.figma.com',
+  'figma.com',
+  'www.google.com',
+  'maps.google.com',
+  'www.loom.com',
+  'loom.com',
+  'docs.google.com',
+  'drive.google.com',
+  'calendar.google.com',
+  'player.vimeo.com',
+  'vimeo.com',
+] as const;

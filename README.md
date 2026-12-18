@@ -112,6 +112,26 @@ the Admin SDK crashed on load and every sign-in failed ("Could not load your wor
 The `overrides` entry gives `jwks-rsa` `jose` 5, which ships CommonJS and has the same API it uses.
 Remove it once `jwks-rsa`/firebase-admin stop depending on an ESM-only `jose`.
 
+## Mustard Workspace (docs, wikis and project databases)
+
+A workspace for MustardHQ that works like Notion: nested pages, a block editor, and databases with table, board and list views. It shares this app, its sign-in and its Firebase project with the CRM. The spec is `notionprd.md`; what's built is in `docs/phase-1-report.md`.
+
+- **Open it:** **Docs & wiki** in the CRM sidebar, or `/workspace`, which redirects to `/w/{workspaceId}`.
+- **Members:** everyone on the CRM team. CRM admins are workspace admins. Manage people in **Team** (see `docs/crm-integration.md`).
+- **Code:**
+  - `app/(workspace)` holds the routes; `app/api/ws/*` holds the server routes (Admin SDK);
+  - `components/workspace` holds the UI;
+  - `lib/workspace/shared` holds pure, shared code (model, permissions, query engine);
+  - `lib/workspace/server` and `lib/workspace/client` hold the server and client code.
+- **Data:**
+  - every Firestore collection starts with `ws_`;
+  - page content is Yjs in Storage (`ydocs/{pageId}/snapshot.bin`);
+  - uploads go to `uploads/{workspaceId}/{pageId}/`.
+- **Rules and indexes** for the workspace are added after the CRM's in `firestore.rules`, `storage.rules` and `firestore.indexes.json`. Never edit the CRM blocks from workspace work.
+- **Functions:** a separate codebase. `firebase deploy --only functions:workspace` deploys the workspace functions without touching the CRM's.
+- **Tests:** `npm test` runs the query engine tests. `npm run test:rules` runs the rules tests and needs JDK 21 for the Firebase emulators.
+- **Decisions and open questions:** `docs/decisions.md`, `docs/open-questions.md`.
+
 ## Scripts
 
 | Command | Description |
@@ -124,6 +144,8 @@ Remove it once `jwks-rsa`/firebase-admin stop depending on an ESM-only `jose`.
 | `npm run functions:deploy` | Deploy Functions only |
 | `npm run firebase:deploy` | Deploy Firestore, Storage, Functions |
 | `npm run emulators` | Start Firebase emulators |
+| `npm test` | Workspace unit tests (shared query engine, Vitest) |
+| `npm run test:rules` | Firestore + Storage rules tests in the emulators (needs JDK 21) |
 
 ## Project structure
 
@@ -133,6 +155,9 @@ scripts/             # One-off maintenance scripts (shared-workspace migration)
 components/          # UI (CRM, sequences, team, layout, analytics)
 lib/                 # Firebase, services, email, GSAP hooks, crypto
 functions/           # Cloud Functions (tick, import, track, Gmail push)
+functions-workspace/ # Mustard Workspace Cloud Functions (codebase "workspace": trash purge)
+docs/                # Mustard Workspace decisions, CRM integration, open questions, phase reports
+tests/rules/         # Rules tests (@firebase/rules-unit-testing, own package.json)
 types/               # Shared Firestore domain types
 firestore.rules      # Security rules
 storage.rules        # Storage rules
