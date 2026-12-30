@@ -7,8 +7,11 @@ import {
   ArrowRight,
   ArrowUp,
   AtSign,
+  ArrowUpRight,
   Calendar,
   CheckSquare,
+  Sigma,
+  MousePointerClick,
   CircleDot,
   Clock,
   EyeOff,
@@ -27,9 +30,16 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { MenuItem, MenuLabel, MenuSeparator, Popover } from '@/components/workspace/ui/Popover';
+import { ButtonPropertyEditor } from '@/components/workspace/automations/ButtonPropertyEditor';
+import { CalendarSyncSettings } from '@/components/workspace/integrations/CalendarSyncSettings';
 import { updateDatabase, updateView } from '@/lib/workspace/client/hooks';
 import { toast } from '@/lib/workspace/client/toast';
+import { wsApi } from '@/lib/workspace/client/api';
+import { useComputedStore } from '@/lib/workspace/client/computedStore';
+import { loadDatabaseSchema } from '@/lib/workspace/client/related';
+import { useWorkspaceStore } from '@/lib/workspace/client/store';
 import { COLORS, makeProperty, OPTION_DOT_CLASS, PROPERTY_TYPE_LABEL } from '@/lib/workspace/shared/properties';
+import { ROLLUP_LABEL, rollupAggregationsFor } from '@/lib/workspace/shared/relations';
 import { PHASE1_PROPERTY_TYPES, type Database, type DatabaseView, type PropertyDef, type PropertyType, type SelectOption } from '@/lib/workspace/shared/types';
 
 export const PROPERTY_ICON: Partial<Record<PropertyType, LucideIcon>> = {
@@ -51,7 +61,13 @@ export const PROPERTY_ICON: Partial<Record<PropertyType, LucideIcon>> = {
   created_by: UserCog,
   last_edited_by: UserCog,
   unique_id: Tag,
+  relation: ArrowUpRight,
+  rollup: Sigma,
+  button: MousePointerClick,
 };
+
+/** Types in the "+ Add property" menu (Phase 1 types plus relation and rollup). */
+const ADDABLE_TYPES: PropertyType[] = [...PHASE1_PROPERTY_TYPES, 'relation', 'rollup', 'button'];
 
 export function PropertyTypeIcon({ type, className = 'h-3.5 w-3.5' }: { type: PropertyType; className?: string }) {
   const Icon = PROPERTY_ICON[type] || Text;
@@ -77,22 +93,219 @@ function convertProperty(prop: PropertyDef, type: PropertyType): PropertyDef {
 
 /** Add a new property and show it in the current view. */
 export function AddPropertyMenu({ anchor, onClose, database, view }: { anchor: HTMLElement | null; onClose: () => void; database: Database; view: DatabaseView | null }) {
-  const add = async (type: PropertyType) => {
+  const [step, setStep] = useState<'type' | 'relation'>('type');
+  const close = () => {
+    setStep('type');
     onClose();
+  };
+  const show = async (propertyId: string) => {
+    if (view) await updateView(view.id, { visibleProperties: [...view.visibleProperties, propertyId] }).catch(() => undefined);
+  };
+  const add = async (type: PropertyType) => {
+    if (type === 'relation') return setStep('relation');
+    close();
     const prop = makeProperty(type);
     await saveSchema(database, { ...database.properties, [prop.id]: prop }, [...database.propertyOrder, prop.id]);
-    if (view) await updateView(view.id, { visibleProperties: [...view.visibleProperties, prop.id] }).catch(() => undefined);
+    await show(prop.id);
   };
   return (
-    <Popover open={!!anchor} anchor={anchor} onClose={onClose} width={240} align="end">
-      <MenuLabel>Property type</MenuLabel>
-      {PHASE1_PROPERTY_TYPES.map((t) => (
-        <MenuItem key={t} icon={PROPERTY_ICON[t]} onClick={() => void add(t)}>
-          {PROPERTY_TYPE_LABEL[t]}
-        </MenuItem>
-      ))}
+    <Popover open={!!anchor} anchor={anchor} onClose={close} width={step === 'relation' ? 300 : 240} align="end">
+      {step === 'type' ? (
+        <>
+          <MenuLabel>Property type</MenuLabel>
+          {ADDABLE_TYPES.map((t) => (
+            <MenuItem key={t} icon={PROPERTY_ICON[t]} onClick={() => void add(t)}>
+              {PROPERTY_TYPE_LABEL[t]}
+            </MenuItem>
+          ))}
+        </>
+      ) : (
+        <RelationSetup
+          database={database}
+          onCancel={() => setStep('type')}
+          onCreated={(id) => {
+            close();
+            void show(id);
+          }}
+        />
+      )}
     </Popover>
   );
+}
+
+/** Databases a relation can point at: full-page databases the user can see, plus this one. */
+function useRelationTargets(database: Database) {
+  const pages = useWorkspaceStore((s) => s.pages);
+  return React.useMemo(() => {
+    const list = Object.values(pages)
+      .filter((p) => p.isDatabaseContainer && p.containedDatabaseId && !p.deletedAt && p.containedDatabaseId !== database.id)
+      .map((p) => ({ id: p.containedDatabaseId as string, title: p.title || 'Untitled database' }))
+      .sort((a, b) => a.title.localeCompare(b.title));
+    return [{ id: database.id, title: `${database.title || 'Untitled database'} (this database)` }, ...list];
+  }, [pages, database.id, database.title]);
+}
+
+/** Choose the related database, two-way or not, and a limit. */
+function RelationSetup({ database, onCancel, onCreated }: { database: Database; onCancel: () => void; onCreated: (propertyId: string) => void }) {
+  const targets = useRelationTargets(database);
+  const [targetId, setTargetId] = useState('');
+  const [twoWay, setTwoWay] = useState(true);
+  const [single, setSingle] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const target = targets.find((t) => t.id === targetId);
+  const create = async () => {
+    if (!targetId) return;
+    setBusy(true);
+    try {
+      const res = await wsApi.databaseSchema(database.id, {
+        action: 'add_relation',
+        targetDatabaseId: targetId,
+        name: targetId === database.id ? 'Related' : target?.title,
+        twoWay,
+        reverseName: twoWay ? `Related to ${database.title || 'Untitled database'}` : undefined,
+        limit: single ? 1 : null,
+      });
+      if (res.propertyId) onCreated(res.propertyId);
+    } catch (err) {
+      toast.error(err, 'Could not add the relation.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-2 p-2">
+      <p className="text-[12px] font-medium text-fg-muted">Relation to…</p>
+      <select autoFocus aria-label="Related database" value={targetId} onChange={(e) => setTargetId(e.target.value)} className="input h-8 w-full text-[13px]">
+        <option value="">Choose a database</option>
+        {targets.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.title}
+          </option>
+        ))}
+      </select>
+      <label className="flex items-start gap-2 text-[13px] text-fg-muted">
+        <input type="checkbox" className="mt-0.5" checked={twoWay} onChange={(e) => setTwoWay(e.target.checked)} />
+        <span>
+          Show on {target ? (targetId === database.id ? 'this database' : target.title) : 'the related database'}
+          <span className="block text-[11px] text-fg-subtle">Adds a matching property there that stays in sync. You need edit access to it.</span>
+        </span>
+      </label>
+      <label className="flex items-center gap-2 text-[13px] text-fg-muted">
+        <input type="checkbox" checked={single} onChange={(e) => setSingle(e.target.checked)} />
+        Limit to one page
+      </label>
+      <p className="text-[11px] text-fg-subtle">Only full-page databases are listed.</p>
+      <div className="flex justify-end gap-2 pt-1">
+        <button type="button" onClick={onCancel} className="btn btn-ghost btn-sm">
+          Back
+        </button>
+        <button type="button" disabled={!targetId || busy} onClick={() => void create()} className="btn btn-primary btn-sm">
+          Add relation
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Relation settings in the column menu: target (read-only), two-way, limit. */
+function RelationSettings({ database, prop }: { database: Database; prop: PropertyDef & { type: 'relation' } }) {
+  const targets = useRelationTargets(database);
+  const known = useComputedStore((s) => s.rowsByDatabase[prop.targetDatabaseId]);
+  const title = targets.find((t) => t.id === prop.targetDatabaseId)?.title || known?.title || 'another database';
+  const run = (input: Parameters<typeof wsApi.databaseSchema>[1]) =>
+    wsApi.databaseSchema(database.id, input).catch((err) => toast.error(err, 'Could not update the relation.'));
+  return (
+    <div className="space-y-1 px-2 pb-1 text-[13px] text-fg-muted">
+      <p className="truncate text-[12px] text-fg-subtle">Related to {title}</p>
+      <label className="flex h-7 items-center gap-2">
+        <input type="checkbox" checked={prop.twoWay} onChange={(e) => void run({ action: 'update_relation', propertyId: prop.id, twoWay: e.target.checked })} />
+        Two-way
+      </label>
+      <label className="flex h-7 items-center gap-2">
+        <input type="checkbox" checked={prop.limit === 1} onChange={(e) => void run({ action: 'update_relation', propertyId: prop.id, limit: e.target.checked ? 1 : null })} />
+        Limit to one page
+      </label>
+    </div>
+  );
+}
+
+/** Rollup settings: which relation, which property of the related pages, and how to combine. */
+function RollupSettings({ database, prop, onChange }: { database: Database; prop: PropertyDef & { type: 'rollup' }; onChange: (next: PropertyDef) => void }) {
+  const relations = Object.values(database.properties).filter((p): p is PropertyDef & { type: 'relation' } => p.type === 'relation');
+  const relation = relations.find((r) => r.id === prop.relationPropertyId);
+  const targetDb = useComputedStore((s) => (relation ? s.rowsByDatabase[relation.targetDatabaseId] : undefined));
+  const targetSchema = useTargetSchema(relation?.targetDatabaseId);
+  const targetProps = targetSchema ? Object.values(targetSchema).filter((p) => p.type !== 'rollup' && p.type !== 'button') : [];
+  const targetProp = targetSchema?.[prop.targetPropertyId];
+  const aggregations = rollupAggregationsFor(targetProp);
+  if (!relations.length) return <p className="px-2 pb-1 text-[12px] text-fg-subtle">Add a relation first, then roll up its pages’ properties here.</p>;
+  return (
+    <div className="space-y-1 px-1 pb-1">
+      <select
+        aria-label="Relation"
+        value={prop.relationPropertyId}
+        onChange={(e) => onChange({ ...prop, relationPropertyId: e.target.value, targetPropertyId: '', aggregation: 'count' })}
+        className="input h-8 w-full text-[13px]"
+      >
+        <option value="">Relation…</option>
+        {relations.map((r) => (
+          <option key={r.id} value={r.id}>
+            {r.name}
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label="Property to roll up"
+        value={prop.targetPropertyId}
+        disabled={!relation || !targetSchema}
+        onChange={(e) => {
+          const next = targetSchema?.[e.target.value];
+          const allowed = rollupAggregationsFor(next);
+          onChange({ ...prop, targetPropertyId: e.target.value, aggregation: allowed.includes(prop.aggregation) ? prop.aggregation : allowed[0] ?? 'count' });
+        }}
+        className="input h-8 w-full text-[13px]"
+      >
+        <option value="">{relation && targetDb?.denied ? 'No access to that database' : 'Property…'}</option>
+        {targetProps.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label="Calculate"
+        value={prop.aggregation}
+        disabled={!targetProp}
+        onChange={(e) => onChange({ ...prop, aggregation: e.target.value as typeof prop.aggregation })}
+        className="input h-8 w-full text-[13px]"
+      >
+        {aggregations.map((a) => (
+          <option key={a} value={a}>
+            {ROLLUP_LABEL[a]}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+/** Schema of a related database, from the rows the computed store has loaded. */
+function useTargetSchema(databaseId: string | undefined): Record<string, PropertyDef> | null {
+  const [schema, setSchema] = useState<Record<string, PropertyDef> | null>(null);
+  React.useEffect(() => {
+    if (!databaseId) {
+      setSchema(null);
+      return;
+    }
+    let cancelled = false;
+    void loadDatabaseSchema(databaseId).then((s) => {
+      if (!cancelled) setSchema(s);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [databaseId]);
+  return schema;
 }
 
 /** Column header menu: rename, type, format, options, sort, hide, move, delete. */
@@ -145,9 +358,8 @@ export function PropertyHeaderMenu({
   const remove = () => {
     if (!window.confirm(`Delete the “${prop.name}” property? Its values will be hidden from every view.`)) return;
     onClose();
-    const properties = { ...database.properties };
-    delete properties[prop.id];
-    void saveSchema(database, properties, database.propertyOrder.filter((id) => id !== prop.id));
+    // The server removes a two-way relation's other side and turns off sub-items/dependencies.
+    void wsApi.databaseSchema(database.id, { action: 'delete_property', propertyId: prop.id }).catch((err) => toast.error(err, 'Could not delete the property.'));
   };
 
   return (
@@ -172,7 +384,7 @@ export function PropertyHeaderMenu({
         <MenuLabel>{prop.name}</MenuLabel>
       )}
 
-      {editable && !isTitle && (
+      {editable && !isTitle && prop.type !== 'relation' && (
         <>
           <MenuItem icon={PROPERTY_ICON[prop.type]} onClick={(e) => setTypeAnchor(e.currentTarget as HTMLElement)}>
             Type: {PROPERTY_TYPE_LABEL[prop.type]}
@@ -229,12 +441,31 @@ export function PropertyHeaderMenu({
         </div>
       )}
 
+      {prop.type === 'date' && (
+        <div className="px-1 pb-1">
+          <CalendarSyncSettings database={database} property={prop} editable={editable} />
+        </div>
+      )}
       {editable && prop.type === 'date' && (
         <label className="flex h-8 items-center gap-2 rounded-md px-2 text-[13px] text-fg-muted hover:bg-surface-3">
           <input type="checkbox" checked={prop.includeTime} onChange={(e) => void patch({ ...prop, includeTime: e.target.checked })} />
           Include time
         </label>
       )}
+
+      {editable && prop.type === 'relation' && <RelationSettings database={database} prop={prop} />}
+      {prop.type === 'button' && (
+        <div className="px-1 pb-1">
+          <ButtonPropertyEditor
+            database={database}
+            property={prop}
+            readOnly={!editable}
+            onChange={(actions) => void patch({ ...prop, actions })}
+            onLabelChange={(label) => void patch({ ...prop, label: label.slice(0, 60) })}
+          />
+        </div>
+      )}
+      {editable && prop.type === 'rollup' && <RollupSettings database={database} prop={prop} onChange={(next) => void patch(next)} />}
 
       {editable && prop.type === 'person' && (
         <label className="flex h-8 items-center gap-2 rounded-md px-2 text-[13px] text-fg-muted hover:bg-surface-3">

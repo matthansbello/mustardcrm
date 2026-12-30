@@ -1,12 +1,16 @@
 'use client';
 
 import React, { useMemo, useRef, useState } from 'react';
-import { Check, ExternalLink, FileIcon, Loader2, Plus, Trash2, Upload, X } from 'lucide-react';
+import Link from 'next/link';
+import { ArrowUpRight, Bell, Check, ExternalLink, FileIcon, Loader2, Plus, Trash2, Upload, X } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
 import { Popover } from '@/components/workspace/ui/Popover';
+import { ButtonCell } from '@/components/workspace/automations/ButtonCell';
 import { setRowProperty, updateDatabase, updatePage } from '@/lib/workspace/client/hooks';
 import { useWorkspaceStore } from '@/lib/workspace/client/store';
 import { toast } from '@/lib/workspace/client/toast';
+import { useComputedStore } from '@/lib/workspace/client/computedStore';
+import { pageHref } from '@/lib/workspace/client/tree';
 import { uploadPageFile } from '@/lib/workspace/client/upload';
 import { shortId } from '@/lib/workspace/shared/ids';
 import { nextColor, OPTION_CHIP_CLASS, OPTION_DOT_CLASS, propertyOptions, READONLY_PROPERTY_TYPES } from '@/lib/workspace/shared/properties';
@@ -23,7 +27,7 @@ import {
   getRowValue,
   type QueryContext,
 } from '@/lib/workspace/shared/query';
-import type { Database, DateValue, PropertyDef, PropertyValue, RowRecord, SelectOption } from '@/lib/workspace/shared/types';
+import type { Database, DateValue, PropertyDef, PropertyValue, ReminderSpec, RowRecord, SelectOption } from '@/lib/workspace/shared/types';
 
 // ---------------------------------------------------------------------------
 // Display
@@ -48,7 +52,9 @@ export function StatusChip({ option }: { option: SelectOption }) {
 
 export function PersonChip({ uid }: { uid: string }) {
   const member = useWorkspaceStore((s) => s.members.find((m) => m.uid === uid));
-  const name = member?.displayName || (uid.startsWith('automation:') ? 'Automation' : 'Unknown');
+  const name =
+    member?.displayName ||
+    (uid.startsWith('automation:') ? 'Automation' : uid === 'form' ? 'Form submission' : uid === 'system' ? 'Recurring task' : 'Former member');
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
       <span className="-mr-1 origin-left scale-[0.8]">
@@ -114,8 +120,15 @@ export function PropertyValueView({ row, prop, ctx, wrap }: { row: RowRecord; pr
       );
     case 'date':
     case 'created_time':
-    case 'last_edited_time':
-      return <span className="truncate text-fg-muted">{formatDateValue(value, prop, ctx)}</span>;
+    case 'last_edited_time': {
+      const reminder = prop.type === 'date' && !!value && typeof value === 'object' && !Array.isArray(value) && !!(value as DateValue).reminder;
+      return (
+        <span className="flex min-w-0 items-center gap-1 text-fg-muted">
+          <span className="truncate">{formatDateValue(value, prop, ctx)}</span>
+          {reminder && <Bell className="h-3 w-3 shrink-0 text-fg-subtle" aria-label="Has a reminder" />}
+        </span>
+      );
+    }
     case 'checkbox':
       return (
         <span className={`inline-flex h-4 w-4 items-center justify-center rounded border ${value ? 'border-accent bg-accent text-white' : 'border-line-strong'}`}>
@@ -152,6 +165,10 @@ export function PropertyValueView({ row, prop, ctx, wrap }: { row: RowRecord; pr
         </a>
       ) : null;
     }
+    case 'relation':
+      return <RelationValue ids={asStringArray(value)} cls={cls} />;
+    case 'rollup':
+      return <RollupValue row={row} prop={prop} ctx={ctx} wrap={wrap} />;
     case 'files':
       return (
         <span className={cls}>
@@ -173,6 +190,41 @@ export function PropertyValueView({ row, prop, ctx, wrap }: { row: RowRecord; pr
     default:
       return <span className="truncate text-fg-subtle">{asString(value)}</span>;
   }
+}
+
+/** Related rows as chips linking to their pages. */
+function RelationValue({ ids, cls }: { ids: string[]; cls: string }) {
+  const titles = useComputedStore((s) => s.rowTitles);
+  const workspaceId = useWorkspaceStore((s) => s.workspace?.id || '');
+  if (!ids.length) return null;
+  return (
+    <span className={cls}>
+      {ids.map((id) => {
+        const known = titles[id];
+        return (
+          <Link
+            key={id}
+            href={pageHref(workspaceId, id)}
+            onClick={(e) => e.stopPropagation()}
+            className="inline-flex max-w-[180px] items-center gap-1 rounded px-1 text-[13px] text-fg underline decoration-line-strong underline-offset-2 hover:bg-surface-3 hover:decoration-fg-subtle"
+          >
+            <ArrowUpRight className="h-3 w-3 shrink-0 text-fg-subtle" />
+            <span className="truncate">{known ? known.title || 'Untitled' : 'No access'}</span>
+          </Link>
+        );
+      })}
+    </span>
+  );
+}
+
+/** A rollup renders as the type of its result (computed into row.properties by useDatabaseData). */
+function RollupValue({ row, prop, ctx, wrap }: { row: RowRecord; prop: PropertyDef; ctx: QueryContext; wrap?: boolean }) {
+  const def = useComputedStore((s) => s.resultDefs[prop.id]);
+  if (prop.type === 'rollup' && (!prop.relationPropertyId || !prop.targetPropertyId)) {
+    return <span className="truncate text-[12px] text-fg-subtle">Set up rollup</span>;
+  }
+  if (!def || def.type === 'rollup') return <span className="truncate text-fg-subtle">{asString(getRowValue(row, prop))}</span>;
+  return <PropertyValueView row={row} prop={def} ctx={ctx} wrap={wrap} />;
 }
 
 // ---------------------------------------------------------------------------
@@ -260,6 +312,8 @@ export function PropertyEditor({ row, prop, database, workspaceId, onDone }: Edi
       return <DateEditor row={row} prop={prop} onDone={onDone} />;
     case 'files':
       return <FilesEditor row={row} prop={prop} workspaceId={workspaceId} />;
+    case 'relation':
+      return <RelationEditor row={row} prop={prop} />;
     default:
       return <p className="px-2 py-1.5 text-[13px] text-fg-subtle">This value is set automatically.</p>;
   }
@@ -386,6 +440,49 @@ function OptionsEditor({ row, prop, database, onDone }: { row: RowRecord; prop: 
   );
 }
 
+/** Pick related rows from the target database (search, toggle, honours the relation's limit). */
+function RelationEditor({ row, prop }: { row: RowRecord; prop: PropertyDef }) {
+  const target = useComputedStore((s) => (prop.type === 'relation' ? s.rowsByDatabase[prop.targetDatabaseId] : undefined));
+  const [q, setQ] = useState('');
+  const [selected, setSelected] = useState<string[]>(() => asStringArray(getRowValue(row, prop)));
+  if (prop.type !== 'relation') return null;
+  if (!prop.targetDatabaseId) return <p className="px-2 py-1.5 text-[13px] text-fg-subtle">Choose a database for this relation first.</p>;
+  if (!target) return <p className="flex items-center gap-2 px-2 py-1.5 text-[13px] text-fg-subtle"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading…</p>;
+  if (target.denied) return <p className="px-2 py-1.5 text-[13px] text-fg-subtle">You don’t have access to {target.title}.</p>;
+  const limit = prop.limit && prop.limit > 0 ? prop.limit : Infinity;
+  const needle = q.trim().toLowerCase();
+  const rows = target.rows
+    // A row can't relate to itself (self-relations: sub-items, dependencies).
+    .filter((r) => r.id !== row.id)
+    .filter((r) => !needle || (r.title || 'Untitled').toLowerCase().includes(needle))
+    .sort((a, b) => Number(selected.includes(b.id)) - Number(selected.includes(a.id)))
+    .slice(0, 100);
+  const toggle = (id: string) => {
+    const next = selected.includes(id) ? selected.filter((x) => x !== id) : limit === 1 ? [id] : selected.length >= limit ? selected : [...selected, id];
+    if (next === selected) return toast.error(`This relation is limited to ${limit} page${limit === 1 ? '' : 's'}.`);
+    setSelected(next);
+    void saveValue(row, prop, next);
+  };
+  return (
+    <div>
+      <div className="p-1">
+        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${target.title}…`} aria-label={`Search ${target.title}`} className="input h-8" />
+      </div>
+      <div className="max-h-72 overflow-y-auto">
+        {rows.map((r) => (
+          <button key={r.id} type="button" onClick={() => toggle(r.id)} className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-surface-3">
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-fg-subtle" />
+            <span className="min-w-0 flex-1 truncate text-[13px] text-fg">{r.title || 'Untitled'}</span>
+            {selected.includes(r.id) && <Check className="h-3.5 w-3.5 text-accent-fg" />}
+          </button>
+        ))}
+        {rows.length === 0 && <p className="px-2 py-2 text-[13px] text-fg-subtle">{needle ? 'No matching pages.' : `${target.title} has no pages yet.`}</p>}
+      </div>
+      {Number.isFinite(limit) && <p className="border-t border-line px-2 py-1.5 text-[11px] text-fg-subtle">Limit: {limit} page{limit === 1 ? '' : 's'}</p>}
+    </div>
+  );
+}
+
 function PersonEditor({ row, prop }: { row: RowRecord; prop: PropertyDef }) {
   const members = useWorkspaceStore((s) => s.members);
   const [q, setQ] = useState('');
@@ -435,18 +532,41 @@ function fromInputValue(v: string, withTime: boolean): string | null {
   return withTime ? new Date(v).toISOString() : v;
 }
 
+/** Reminder choices: all-day dates remind at a time of day, timed dates a lead time before. */
+const REMINDER_OPTIONS: { key: string; label: string; spec: ReminderSpec | null; timed?: boolean }[] = [
+  { key: 'none', label: 'No reminder', spec: null },
+  { key: 'day-0900', label: 'On the day (9:00)', spec: { minutesBefore: 0, atTime: '09:00' }, timed: false },
+  { key: 'day-1-0900', label: '1 day before (9:00)', spec: { minutesBefore: 1440, atTime: '09:00' }, timed: false },
+  { key: 'day-2-0900', label: '2 days before (9:00)', spec: { minutesBefore: 2880, atTime: '09:00' }, timed: false },
+  { key: 'week-0900', label: '1 week before (9:00)', spec: { minutesBefore: 10080, atTime: '09:00' }, timed: false },
+  { key: 'at', label: 'At time of event', spec: { minutesBefore: 0 }, timed: true },
+  { key: 'm15', label: '15 minutes before', spec: { minutesBefore: 15 }, timed: true },
+  { key: 'h1', label: '1 hour before', spec: { minutesBefore: 60 }, timed: true },
+  { key: 'd1', label: '1 day before', spec: { minutesBefore: 1440 }, timed: true },
+];
+
+function reminderKey(value: unknown): string {
+  const r = value && typeof value === 'object' && !Array.isArray(value) ? (value as DateValue).reminder : null;
+  if (!r) return 'none';
+  const match = REMINDER_OPTIONS.find((o) => o.spec && o.spec.minutesBefore === r.minutesBefore && (o.spec.atTime ?? null) === (r.atTime ?? null));
+  return match?.key ?? 'none';
+}
+
 function DateEditor({ row, prop, onDone }: { row: RowRecord; prop: PropertyDef; onDone: () => void }) {
   const value = getRowValue(row, prop);
   const withTime = prop.type === 'date' && prop.includeTime;
   const [start, setStart] = useState(toInputValue(asDateStart(value), withTime));
   const [end, setEnd] = useState(toInputValue(asDateEnd(value), withTime));
   const [hasEnd, setHasEnd] = useState(!!asDateEnd(value));
+  const [reminder, setReminder] = useState<string>(() => reminderKey(value));
   const inputType = withTime ? 'datetime-local' : 'date';
 
-  const commit = (s: string, e: string, withEnd: boolean) => {
+  const commit = (s: string, e: string, withEnd: boolean, remind = reminder) => {
     const startIso = fromInputValue(s, withTime);
     if (!startIso) return void saveValue(row, prop, null);
     const v: DateValue = { start: startIso, end: withEnd ? fromInputValue(e, withTime) : null };
+    const spec = REMINDER_OPTIONS.find((o) => o.key === remind)?.spec;
+    if (spec) v.reminder = spec;
     void saveValue(row, prop, v);
   };
 
@@ -487,6 +607,24 @@ function DateEditor({ row, prop, onDone }: { row: RowRecord; prop: PropertyDef; 
           />
           End date
         </label>
+        <select
+          aria-label="Reminder"
+          value={reminder}
+          disabled={!start}
+          onChange={(e) => {
+            setReminder(e.target.value);
+            commit(start, end, hasEnd, e.target.value);
+          }}
+          className="input h-7 w-auto max-w-[150px] text-[12px]"
+        >
+          {REMINDER_OPTIONS.filter((o) => o.timed === undefined || o.timed === withTime).map((o) => (
+            <option key={o.key} value={o.key}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="flex items-center justify-end gap-2">
         <div className="flex gap-1">
           <button
             type="button"
@@ -526,6 +664,28 @@ function FilesEditor({ row, prop, workspaceId }: { row: RowRecord; prop: Propert
       setBusy(false);
     }
   };
+  const isGuest = useWorkspaceStore((s) => s.member?.role === 'guest');
+  /** Pick a Drive file and attach it as a link (Drive keeps the file and its sharing). */
+  const fromDrive = async () => {
+    setBusy(true);
+    try {
+      const { googleApi, isNotConnected, openGooglePicker, connectGoogle } = await import('@/lib/workspace/client/googleApi');
+      try {
+        const picked = await openGooglePicker({ kind: 'any', multiple: true, title: 'Attach from Google Drive' });
+        let latest = files;
+        for (const f of picked) latest = (await googleApi.attachDriveFile(row.id, prop.id, f.id)).files;
+        if (picked.length) setFiles(latest);
+      } catch (err) {
+        if (isNotConnected(err)) {
+          if (window.confirm('Connect Google Drive to attach files from it?')) await connectGoogle('drive');
+        } else throw err;
+      }
+    } catch (err) {
+      toast.error(err, 'Could not attach the file.');
+    } finally {
+      setBusy(false);
+    }
+  };
   const remove = (url: string) => {
     const next = files.filter((f) => f.url !== url);
     setFiles(next);
@@ -549,6 +709,11 @@ function FilesEditor({ row, prop, workspaceId }: { row: RowRecord; prop: Propert
       <button type="button" disabled={busy} onClick={() => input.current?.click()} className="btn btn-secondary btn-sm w-full">
         {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />} Upload a file
       </button>
+      {!isGuest && (
+        <button type="button" disabled={busy} onClick={() => void fromDrive()} className="btn btn-ghost btn-sm w-full">
+          <ExternalLink className="h-3.5 w-3.5" /> Add from Google Drive
+        </button>
+      )}
     </div>
   );
 }
@@ -582,6 +747,14 @@ export function EditableValue({
   const canEdit = editable && isEditableProp(prop);
   const value = getRowValue(row, prop);
   const empty = value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0);
+
+  if (prop.type === 'button') {
+    return (
+      <div className={`flex min-h-8 items-center px-2 ${className}`}>
+        <ButtonCell database={database} row={row} property={prop} editable={editable} />
+      </div>
+    );
+  }
 
   if (prop.type === 'checkbox') {
     return (

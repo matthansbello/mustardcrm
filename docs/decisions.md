@@ -213,3 +213,33 @@ The project has no Realtime Database instance.
   - Deals and companies are still team-wide. A deal holds only a `contactId`; the deal screens show no contact details. Company pages count only the contacts you can see.
 - **Migration.** `scripts/backfill-contact-visibility.mjs` sets `visibleTo = [ownerId]` on existing contacts. Run it **before** deploying the rules (see `docs/runbooks/security-rollout.md`). Until then, those contacts are admin-only.
 - **Pitfall found while testing.** In rules v2, `match /{sub=**}` also matches the parent document itself. The old subcollection rules under contacts and sequences therefore also applied to the contact and sequence documents, and skipped their checks. Both now match exactly one level (`/{sub}/{subId}`).
+
+## ADR-022: Rollups are computed in the browser; relations are synced by a function
+
+- **Rollups.** The client reads the related databases (same row query and ACL token as any database view) and computes rollups in `applyRollups` (`lib/workspace/shared/relations.ts`). Nothing is stored. A rollup over a database you can't read shows nothing, so a rollup never leaks rows. Rollups of rollups aren't supported. Server-cached values (for formulas, sorting very large databases) wait for Phase 4.
+- **Query engine.** `useDatabaseData` returns `querySchema`, in which each rollup is replaced by the definition of its result (number, date, …). Views filter, sort, group and chart on it, so rollups behave like normal properties.
+- **Two-way relations.** Creating, pairing, unpairing and deleting go through `POST /api/ws/databases/{id}/schema`, which needs edit access to **both** databases, so a two-way pair is always authorised by someone who can edit both sides. A one-way relation only needs view access to the target.
+- **Sync.** `wsOnRowWritten` (functions-workspace) mirrors changes into the paired property. It only syncs when the pairing is mutual (the target property points back at the source database and property), because clients can edit their own database's schema and could otherwise forge a pairing. Writes are idempotent; a limit of 1 replaces the previous page, and that page's own trigger unlinks it on the other side. People who can view the target rows can therefore link them from the source side, as in Notion.
+- **Sub-items and dependencies** are two-way self-relations ("Parent item" (limit 1) ↔ "Sub-items", "Blocked by" ↔ "Blocking"), switched on through the same route. Their ids are stored in `database.subItems` / `database.dependencies`, which only the server writes.
+
+## ADR-023: My Tasks, reminders and recurring rows are derived server-side
+
+- **My Tasks.** `wsOnRowWritten` keeps `computed.assigneeIds` (everyone in any person property), `computed.dueAt` (a date property named like "Due", else the first date) and `computed.done` (status in the Complete group, else a "Done" checkbox). `GET /api/ws/my-tasks` queries them with the Admin SDK and filters by `canView`, because client rules can only prove row queries through `aclReaders`. Rows written before Phase 3 are filled by **Settings → Maintenance → Rebuild My Tasks** (admins).
+- **Reminders.** A reminder is part of a date value (`{start, reminder: {minutesBefore, atTime?}}`). The trigger turns it into a `ws_reminders` document (one per row and property) for the row's people, or its creator when it has none. `wsFireReminders` runs every minute, claims each due reminder with an update precondition (so overlapping runs never send twice) and notifies through `notify()`, which skips anyone who can't read the page or muted reminders. Inline `@date` reminders in page text are not built yet.
+- **Recurring rows.** A row template (`isTemplate`) can carry a `recurrence` rule set through `POST /api/ws/databases/{id}/templates`. `wsRunRecurrences` (every 5 minutes) claims due templates by advancing `nextRunAt`, then creates the row from the template (properties, icon, content), with the due date set to the day it was made for.
+- **Execution model.** These run directly in Firestore triggers and scheduled functions, not through Cloud Tasks; they are cheap and idempotent. Automations are the exception (see their ADR).
+
+## ADR-024: Automations run directly in triggers, as their creator and last editor
+
+- **Execution.** Runs are short and bounded, so they execute inside the Firestore triggers (`wsAutomationsOnPageCreated/Updated`) and a per-minute scheduler, not through Cloud Tasks as the PRD suggests. Firestore can deliver an event twice, so each run id comes from the event id and repeats are skipped. The scheduler claims a due automation in a transaction (advancing `nextRunAt`) before running it.
+- **Whose access.** Every run re-checks, at run time, both the creator and the last person to edit the automation: both must be active members who can edit the database, and every database or row the actions touch. An editor therefore can't change an admin's automation to reach pages only the admin can.
+- **Loop guard.** Automation writes set `updatedBy: automation:{id}` and `automationDepth` = incoming depth + 1 (a person's edit is depth 0). Events at depth 5 are logged as skipped. Two-way relation mirrors carry the depth along.
+- **Buttons** run with the clicker's access (edit access to the row or host page). Button blocks allow only notify, add page, email, webhook and Google Chat.
+- **Outbound webhooks** are https only, refuse private, loopback, link-local and metadata addresses (checked inside the socket's DNS lookup, so DNS rebinding can't bypass it), time out after 5 s and don't follow redirects. **Inbound webhooks** store only a SHA-256 of the secret, compare in constant time and answer every failure with the same 404.
+
+## ADR-025: Google is connected per member, feature by feature
+
+- Each member connects their own Google account from Settings → Integrations, and each feature asks only for its own scopes (incremental consent). The OAuth code exchange runs in a Next route.
+- Refresh tokens are encrypted with Cloud KMS (or AES-GCM with `WS_TOKEN_ENC_KEY`), bound to their document path, and kept in `ws_secrets_oauth/{uid}_google` (server-only). Access tokens stay in server memory. The only token a browser sees is the Picker's short-lived token, limited to `drive.file`.
+- Calendar sync settings that matter live server-side (`ws_secrets_integrations/calendarSync_{db}_{prop}`); the flag on the property (which editors can write) is display-only, so a forged flag syncs nothing.
+- Chat webhook URLs are stored server-side only and must be `https://chat.googleapis.com/v1/spaces/*/messages`.

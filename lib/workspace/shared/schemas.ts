@@ -30,6 +30,8 @@ export const createPageSchema = z.object({
   sortKey: sortKey.optional(),
   /** Initial property values for a database row. */
   properties: z.record(z.string(), z.unknown()).optional(),
+  /** Under a database: create a row template instead of a row (Phase 3). */
+  isTemplate: z.boolean().optional(),
 });
 export type CreatePageInput = z.input<typeof createPageSchema>;
 

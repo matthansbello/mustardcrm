@@ -14,6 +14,8 @@ export interface QueryContext {
   timezone: string;
   /** Display name for a uid (person sort, grouping labels, search, CSV). Falls back to the uid. */
   userName?: (uid: string) => string;
+  /** Title of a related row (relations: sort, search, CSV). Unknown rows render as 'Untitled'. */
+  pageTitle?: (pageId: string) => string | undefined;
 }
 
 export function makeContext(partial: Partial<QueryContext> = {}): QueryContext {
@@ -22,6 +24,7 @@ export function makeContext(partial: Partial<QueryContext> = {}): QueryContext {
     now: partial.now ?? new Date(),
     timezone: partial.timezone || DEFAULT_TIMEZONE,
     userName: partial.userName,
+    pageTitle: partial.pageTitle,
   };
 }
 

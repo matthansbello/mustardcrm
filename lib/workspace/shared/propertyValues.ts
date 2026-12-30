@@ -2,7 +2,7 @@
  * Coerce untrusted input (API bodies, CSV cells) into stored property values.
  */
 import { propertyOptions, READONLY_PROPERTY_TYPES } from './properties';
-import type { DateValue, FileValue, PropertyDef, PropertyValue } from './types';
+import type { DateValue, FileValue, PropertyDef, PropertyValue, ReminderSpec } from './types';
 
 const MAX_TEXT = 10_000;
 
@@ -67,10 +67,12 @@ export function sanitizeValue(prop: PropertyDef, raw: unknown): PropertyValue | 
     }
     case 'date': {
       if (typeof raw === 'object' && raw && 'start' in raw) {
-        const { start, end } = raw as { start?: unknown; end?: unknown };
+        const { start, end, reminder } = raw as { start?: unknown; end?: unknown; reminder?: unknown };
         const s = isoDate(start);
         if (!s) return null;
         const value: DateValue = { start: s, end: isoDate(end) };
+        const r = sanitizeReminder(reminder);
+        if (r) value.reminder = r;
         return value;
       }
       const s = isoDate(raw);
@@ -112,4 +114,15 @@ export function sanitizeProperties(
     if (value !== undefined) out[id] = value;
   }
   return out;
+}
+
+/** A date's reminder: whole minutes before (0 to 60 days) and an optional HH:mm for all-day dates. */
+function sanitizeReminder(raw: unknown): ReminderSpec | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const { minutesBefore, atTime } = raw as { minutesBefore?: unknown; atTime?: unknown };
+  const m = Number(minutesBefore);
+  if (!Number.isFinite(m)) return null;
+  const spec: ReminderSpec = { minutesBefore: Math.max(0, Math.min(86_400, Math.round(m))) };
+  if (typeof atTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(atTime)) spec.atTime = atTime;
+  return spec;
 }

@@ -302,6 +302,7 @@ export async function createPage(
     icon?: PageIcon | null;
     sortKey?: string;
     properties?: Record<string, unknown>;
+    isTemplate?: boolean;
   }
 ): Promise<CreateResult> {
   const placement = await resolvePlacement(ctx, input.parent);
@@ -327,6 +328,15 @@ export async function createPage(
   page.title = (input.title || '').trim().slice(0, 2000);
   page.icon = input.icon ?? null;
   page.sortKey = input.sortKey ? safeKey(input.sortKey) : keyAfter(await placement.siblingKeys());
+
+  if (placement.database && input.isTemplate) {
+    // Row template: lives in the database but has no row number and isn't counted.
+    page.properties = sanitizeProperties(placement.database.properties, input.properties ?? {});
+    page.isTemplate = true;
+    page.title = page.title || 'New template';
+    await pagesCol(db).doc(pageId).set(page);
+    return { page, database: null, view: null };
+  }
 
   if (placement.database) {
     // Database row: allocate the unique-id number and count it, atomically.
@@ -628,7 +638,7 @@ export async function trashPage(ctx: WsContext, pageId: string): Promise<void> {
   for (const d of await loadDescendants(ctx.db, page.id)) {
     if (!d.deletedAt) writer.update(pagesCol(ctx.db).doc(d.id), patch);
   }
-  if (page.databaseId) await bumpRowCount(ctx, page.databaseId, -1);
+  if (page.databaseId && !page.isTemplate) await bumpRowCount(ctx, page.databaseId, -1);
   await writer.flush();
 }
 
@@ -645,7 +655,7 @@ export async function restorePage(ctx: WsContext, pageId: string): Promise<Page>
     if (d.deletedWithId === page.id) writer.update(pagesCol(ctx.db).doc(d.id), patch);
   }
   await writer.flush();
-  if (page.databaseId) await bumpRowCount(ctx, page.databaseId, 1);
+  if (page.databaseId && !page.isTemplate) await bumpRowCount(ctx, page.databaseId, 1);
 
   // If the old parent is gone or still in the trash, put the page back at the top level.
   const parentPageId = page.parentType === 'page' ? page.parentId : null;
@@ -759,7 +769,7 @@ export async function duplicatePage(ctx: WsContext, pageId: string): Promise<Pag
     lastEditedAt: now,
     lastEditedBy: ctx.uid,
   };
-  if (source.databaseId) {
+  if (source.databaseId && !source.isTemplate) {
     await bumpRowCount(ctx, source.databaseId, 1);
   }
   writer.set(pagesCol(ctx.db).doc(copyRoot.id), copyRoot);
@@ -842,3 +852,55 @@ export async function duplicatePage(ctx: WsContext, pageId: string): Promise<Pag
 
 /** Shape check for a client-supplied row value map, used by createRows / createPage. */
 export type RowProperties = Record<string, PropertyValue>;
+
+/**
+ * Create one database row on behalf of a non-interactive actor (a form submission).
+ * Mirrors createPage's database branch: the row inherits the container's ACL, appends to
+ * the manual order, and allocates rowNumber / bumps rowCounter + rowCount atomically.
+ * The caller must already have authorised the write (e.g. a published form token, or
+ * edit access for an internal form) and validated `properties` against the form.
+ * `ctx.uid` becomes createdBy / updatedBy ('form' for public submissions).
+ */
+export async function createRowAsSystem(
+  ctx: WsContext,
+  database: Database,
+  container: Page,
+  input: { title: string; properties: Record<string, unknown>; source: NonNullable<Page['source']> }
+): Promise<Page> {
+  if (container.id !== database.containerPageId || container.workspaceId !== database.workspaceId) {
+    throw new HttpError(404, 'Database not found.', 'not_found');
+  }
+  if (container.deletedAt) throw new HttpError(409, 'That database is in the trash.', 'trashed');
+  if (container.archivedAt) throw new HttpError(409, 'That database is archived.', 'archived');
+  const db = ctx.db;
+  const placement: Placement = {
+    teamspaceId: container.teamspaceId,
+    parentType: 'database',
+    parentId: database.id,
+    databaseId: database.id,
+    ancestorIds: [...container.ancestorIds, container.id],
+    parentAcl: container.acl,
+    rootPermissions: null,
+    siblingKeys: () => lastRowKey(db, database.id),
+    database,
+    containerPage: container,
+  };
+  const now = nowIso();
+  const pageId = newId();
+  const page = basePage(ctx, pageId, placement, [], true, now);
+  page.title = input.title.trim().slice(0, 2000);
+  page.sortKey = keyAfter(await placement.siblingKeys());
+  page.properties = sanitizeProperties(database.properties, input.properties);
+  page.source = { kind: input.source.kind, id: input.source.id ?? null };
+  const dbRef = db.collection(COLLECTIONS.databases).doc(database.id);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(dbRef);
+    if (!snap.exists) throw new HttpError(404, 'Database not found.', 'not_found');
+    const fresh = snap.data() as Database;
+    const rowNumber = (fresh.rowCounter || 0) + 1;
+    page.rowNumber = rowNumber;
+    tx.update(dbRef, { rowCounter: rowNumber, rowCount: (fresh.rowCount || 0) + 1 });
+    tx.set(pagesCol(db).doc(pageId), page);
+  });
+  return page;
+}

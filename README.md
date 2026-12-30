@@ -116,7 +116,7 @@ Remove it once `jwks-rsa`/firebase-admin stop depending on an ESM-only `jose`.
 
 ## Mustard Workspace (docs, wikis and project databases)
 
-A workspace for MustardHQ that works like Notion: nested pages, a block editor, and databases with table, board and list views. It shares this app, its sign-in and its Firebase project with the CRM. The spec is `notionprd.md`; what's built is in `docs/phase-1-report.md` and `docs/phase-2-report.md`.
+A workspace for MustardHQ that works like Notion: nested pages, a block editor, and databases with table, board, list, calendar, timeline, gallery, chart and form views. It shares this app, its sign-in and its Firebase project with the CRM. The spec is `notionprd.md`; what's built is in `docs/phase-1-report.md`, `docs/phase-2-report.md` and `docs/phase-3-report.md`.
 
 - **Open it:** `/` and sign-in land here. It's also **Docs & Workspace** at the top of the CRM sidebar, or `/workspace`, which redirects to `/w/{workspaceId}`.
 - **Members:** everyone on the CRM team. CRM admins are workspace admins. Manage people in **Team** (see `docs/crm-integration.md`).
@@ -131,6 +131,7 @@ A workspace for MustardHQ that works like Notion: nested pages, a block editor, 
   - uploads go to `uploads/{workspaceId}/{pageId}/`.
 - **Rules and indexes** for the workspace are added after the CRM's in `firestore.rules`, `storage.rules` and `firestore.indexes.json`. Never edit the CRM blocks from workspace work.
 - **Collaboration (Phase 2):** comments, inbox, presence, version history, publish to web, teamspaces. Live co-editing and cursors need the optional collab server in `collab/` (`docs/runbooks/collab-server.md`); without it pages save through the API.
+- **Work management (Phase 3):** relations and rollups, sub-items and dependencies, row templates (with repeats), seven project templates, My Tasks on Home, reminders, dashboards (pages of linked views), automations and buttons, and Google integrations (Calendar sync, Drive, Docs/Sheets import and export, Gmail, Google Chat). Google needs setup first: `docs/runbooks/google-integrations.md`.
 - **Functions:** a separate codebase, bundled with esbuild so it shares `lib/workspace/core`. `firebase deploy --only functions:workspace` deploys the workspace functions without touching the CRM's.
 - **Tests:** `npm test` runs the query engine, formula engine and property-diff tests. `npm run test:rules` runs the rules tests and needs JDK 21 for the Firebase emulators.
 - **Decisions and open questions:** `docs/decisions.md`, `docs/open-questions.md`.
@@ -184,6 +185,14 @@ storage.rules        # Storage rules
 | `GET /api/track/click` | Click redirect tracker |
 | `POST /api/cron/sequence-tick` | Dev/prod send cron (`x-cron-secret`) |
 | `POST /api/webhooks/gmail` | Reply webhook / Pub/Sub |
+| `/api/ws/*` | Workspace API (signed-in workspace members; see `lib/workspace/server`) |
+| `POST /api/ws/databases/{id}/schema` | Relations (one- and two-way), deleting properties, sub-items, dependencies |
+| `POST /api/ws/databases/{id}/templates` | Row templates: create a row from one, set the default, set a repeat |
+| `GET /api/ws/my-tasks` | Open rows assigned to the caller |
+| `/api/ws/automations/*` | Create, edit, preview, retry automations; run buttons |
+| `/api/ws/integrations/google/*` | Per-member Google connection and the Google features |
+| `GET/POST /api/forms/{token}` | Public form: definition and submission (no sign-in; rate-limited) |
+| `POST /api/hooks/automations/{id}` | Inbound webhook trigger (secret in `x-webhook-secret` or `?secret=`) |
 
 ## Security notes
 

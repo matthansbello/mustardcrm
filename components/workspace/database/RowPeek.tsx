@@ -10,6 +10,7 @@ import { PageEditor } from '@/components/workspace/editor/PageEditor';
 import { trashWithUndo } from '@/lib/workspace/client/actions';
 import { toast } from '@/lib/workspace/client/toast';
 import { updatePage, usePageDoc } from '@/lib/workspace/client/hooks';
+import { describeRecurrence } from '@/lib/workspace/shared/workItems';
 import { useWorkspaceStore } from '@/lib/workspace/client/store';
 import { pageHref } from '@/lib/workspace/client/tree';
 import type { QueryContext } from '@/lib/workspace/shared/query';
@@ -208,6 +209,12 @@ export function RowPeek({
           {error && <div className="alert alert-error">{error}</div>}
           {page && (
             <>
+              {page.isTemplate && (
+                <div className="alert alert-info mb-4 text-[13px]">
+                  You’re editing a template. Pages made from it copy these properties and this content.
+                  {page.recurrence?.enabled && <> It repeats: {describeRecurrence(page.recurrence)}.</>}
+                </div>
+              )}
               <TitleField page={page} editable={editable} className="font-display text-3xl font-bold leading-tight text-fg" />
               <div className="mt-4">
                 <RowProperties page={page} database={database} ctx={ctx} editable={editable} />

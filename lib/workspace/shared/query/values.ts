@@ -186,10 +186,10 @@ function isGenericEmpty(value: unknown): boolean {
  * - created_time / last_edited_time: the ISO string
  * - checkbox: "Yes" / "No"
  * - files: file names joined ", "
- * - relation: page ids joined ", "
+ * - relation: related row titles joined ", " (via ctx.pageTitle; 'Untitled' when unknown)
  * Empty values render as ''.
  */
-export function valueToText(value: unknown, prop: PropertyDef, ctx?: Pick<QueryContext, 'userName'>): string {
+export function valueToText(value: unknown, prop: PropertyDef, ctx?: Pick<QueryContext, 'userName' | 'pageTitle'>): string {
   switch (prop.type) {
     case 'checkbox':
       return value === true ? 'Yes' : 'No';
@@ -230,7 +230,9 @@ export function valueToText(value: unknown, prop: PropertyDef, ctx?: Pick<QueryC
         .map((f) => f.name || f.url)
         .join(', ');
     case 'relation':
-      return asStringArray(value).join(', ');
+      return asStringArray(value)
+        .map((id) => (ctx?.pageTitle ? ctx.pageTitle(id) || 'Untitled' : id))
+        .join(', ');
     default: {
       if (typeof value === 'string') return value;
       if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '';

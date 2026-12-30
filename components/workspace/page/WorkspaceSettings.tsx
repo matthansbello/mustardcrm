@@ -2,9 +2,11 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ExternalLink, Search, Settings } from 'lucide-react';
+import { ChevronRight, ExternalLink, Plug, Search, Settings } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
 import { AuditLog, NotificationSettings } from './SettingsSections';
+import { wsApi } from '@/lib/workspace/client/api';
+import { toast } from '@/lib/workspace/client/toast';
 import { useWorkspaceStore } from '@/lib/workspace/client/store';
 import { APP_NAME } from '@/lib/workspace/shared/config';
 import { bySortKey } from '@/lib/workspace/shared/sortKey';
@@ -53,6 +55,17 @@ export function WorkspaceSettings() {
           <dd className="text-fg">{member ? ROLE_LABEL[member.role] : '—'}</dd>
         </dl>
       </section>
+
+      {member?.role !== 'guest' && (
+        <Link href={`/w/${workspace.id}/settings/integrations`} className="card mt-4 flex items-center gap-3 p-5 transition-colors hover:border-line-strong">
+          <Plug className="h-5 w-5 text-fg-muted" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-semibold text-fg">Integrations</span>
+            <span className="block text-[13px] text-fg-muted">Google Calendar, Drive, Docs, Sheets, Gmail and Google Chat.</span>
+          </span>
+          <ChevronRight className="h-4 w-4 text-fg-subtle" />
+        </Link>
+      )}
 
       <NotificationSettings />
 
@@ -108,6 +121,50 @@ export function WorkspaceSettings() {
       </section>
 
       {isAdmin && <AuditLog />}
+      {isAdmin && <RebuildTasks />}
     </div>
+  );
+}
+
+/** Admins: fill My Tasks fields on rows created before Phase 3 (safe to run again). */
+function RebuildTasks() {
+  const [state, setState] = useState<{ running: boolean; processed: number; updated: number } | null>(null);
+  const run = async () => {
+    setState({ running: true, processed: 0, updated: 0 });
+    let cursor: string | null = null;
+    let processed = 0;
+    let updated = 0;
+    try {
+      do {
+        const res: { processed: number; updated: number; nextCursor: string | null } = await wsApi.backfillWorkItems(cursor);
+        processed += res.processed;
+        updated += res.updated;
+        cursor = res.nextCursor;
+        setState({ running: !!cursor, processed, updated });
+      } while (cursor);
+      toast.success(`My Tasks rebuilt: ${updated} row${updated === 1 ? '' : 's'} updated.`);
+    } catch (err) {
+      setState(null);
+      toast.error(err, 'Could not rebuild My Tasks.');
+    }
+  };
+  return (
+    <section className="card mt-4 p-5">
+      <h2 className="text-sm font-semibold text-fg">Maintenance</h2>
+      <p className="mt-1 text-[13px] text-fg-muted">
+        Rows edited before My Tasks existed only show up there after their next edit. Rebuild once to include them all.
+      </p>
+      <div className="mt-3 flex items-center gap-3">
+        <button type="button" className="btn btn-secondary btn-sm" disabled={state?.running} onClick={() => void run()}>
+          Rebuild My Tasks
+        </button>
+        {state && (
+          <span className="text-[12px] text-fg-subtle" aria-live="polite">
+            {state.running ? 'Working… ' : 'Done. '}
+            {state.processed} pages checked, {state.updated} updated
+          </span>
+        )}
+      </div>
+    </section>
   );
 }

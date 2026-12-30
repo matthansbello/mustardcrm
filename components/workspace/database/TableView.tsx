@@ -2,10 +2,10 @@
 
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
-import { Maximize2, Plus, Trash2 } from 'lucide-react';
+import { ChevronRight, Maximize2, Plus, Trash2 } from 'lucide-react';
 import { MenuItem, Popover } from '@/components/workspace/ui/Popover';
 import { updateView } from '@/lib/workspace/client/hooks';
-import { calculate, calculationsFor, CALCULATION_LABEL, type QueryContext } from '@/lib/workspace/shared/query';
+import { asStringArray, calculate, calculationsFor, CALCULATION_LABEL, type QueryContext } from '@/lib/workspace/shared/query';
 import type { CalculationType, Database, DatabaseView, PropertyDef, RowRecord } from '@/lib/workspace/shared/types';
 import { EditableValue, saveValue, isEditableProp } from './cells';
 import { AddPropertyMenu, PropertyHeaderMenu, PropertyTypeIcon } from './PropertyMenus';
@@ -41,6 +41,17 @@ export function TableView({ database, view, rows, ctx, editable, workspaceId, on
   const widthOf = useCallback((p: PropertyDef) => widths[p.id] ?? view.propertyWidths?.[p.id] ?? defaultWidth(p), [widths, view.propertyWidths]);
   const template = `${SELECT_W}px ${columns.map((c) => `${widthOf(c)}px`).join(' ')} ${ADD_W}px`;
   const totalWidth = SELECT_W + ADD_W + columns.reduce((n, c) => n + widthOf(c), 0);
+
+  // Sub-items: children sit under their parent (collapsed by default), keeping the view's order.
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const display = useMemo(() => nestRows(rows, database.subItems?.parentPropertyId ?? null, expanded), [rows, database.subItems?.parentPropertyId, expanded]);
+  const toggleExpanded = (id: string) =>
+    setExpanded((s) => {
+      const next = new Set(s);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<{ prop: PropertyDef; anchor: HTMLElement } | null>(null);
@@ -78,7 +89,7 @@ export function TableView({ database, view, rows, ctx, editable, workspaceId, on
     if (moves[e.key]) {
       e.preventDefault();
       const [dr, dc] = moves[e.key];
-      const nr = Math.max(0, Math.min(rows.length - 1, r + dr));
+      const nr = Math.max(0, Math.min(display.length - 1, r + dr));
       const nc = Math.max(0, Math.min(columns.length - 1, c + dc));
       virtualizer?.scrollToIndex(nr);
       requestAnimationFrame(() => focusCell(nr, nc));
@@ -86,7 +97,7 @@ export function TableView({ database, view, rows, ctx, editable, workspaceId, on
       const prop = columns[c];
       if (prop && prop.type !== 'title' && isEditableProp(prop)) {
         e.preventDefault();
-        void saveValue(rows[r], prop, null);
+        if (display[r]) void saveValue(display[r].row, prop, null);
       }
     }
   };
@@ -96,11 +107,11 @@ export function TableView({ database, view, rows, ctx, editable, workspaceId, on
   const [scrollMargin, setScrollMargin] = useState(0);
   useLayoutEffect(() => {
     setScrollMargin(bodyRef.current ? bodyRef.current.getBoundingClientRect().top + window.scrollY : 0);
-  }, [rows.length]);
-  const virtualize = rows.length > 100;
-  const v = useWindowVirtualizer({ count: rows.length, estimateSize: () => ROW_H, overscan: 12, scrollMargin, enabled: virtualize });
+  }, [display.length]);
+  const virtualize = display.length > 100;
+  const v = useWindowVirtualizer({ count: display.length, estimateSize: () => ROW_H, overscan: 12, scrollMargin, enabled: virtualize });
   const virtualizer = virtualize ? v : null;
-  const items = virtualizer ? virtualizer.getVirtualItems() : rows.map((_, index) => ({ index, start: index * ROW_H, key: index }));
+  const items = virtualizer ? virtualizer.getVirtualItems() : display.map((_, index) => ({ index, start: index * ROW_H, key: index }));
 
   const allSelected = rows.length > 0 && selected.size === rows.length;
   const toggleRow = (id: string) =>
@@ -174,8 +185,9 @@ export function TableView({ database, view, rows, ctx, editable, workspaceId, on
           {/* Body */}
           <div ref={bodyRef} style={{ height: virtualizer ? virtualizer.getTotalSize() : undefined, position: 'relative' }}>
             {items.map((item) => {
-              const row = rows[item.index];
-              if (!row) return null;
+              const entry = display[item.index];
+              if (!entry) return null;
+              const row = entry.row;
               const isSel = selected.has(row.id);
               return (
                 <div
@@ -193,8 +205,26 @@ export function TableView({ database, view, rows, ctx, editable, workspaceId, on
                     <input type="checkbox" aria-label="Select row" checked={isSel} onChange={() => toggleRow(row.id)} className={isSel ? '' : 'opacity-0 group-hover:opacity-60'} />
                   </div>
                   {columns.map((p, ci) => (
-                    <div key={p.id} role="gridcell" data-cell={`${item.index}:${ci}`} className="relative min-w-0 border-l border-line">
-                      <EditableValue row={row} prop={p} database={database} ctx={ctx} workspaceId={workspaceId} editable={editable} className="h-full rounded-none" />
+                    <div
+                      key={p.id}
+                      role="gridcell"
+                      data-cell={`${item.index}:${ci}`}
+                      className={`relative min-w-0 border-l border-line ${p.type === 'title' && database.subItems ? 'flex items-center' : ''}`}
+                      style={p.type === 'title' && database.subItems ? { paddingLeft: entry.depth * 18 } : undefined}
+                    >
+                      {p.type === 'title' && database.subItems && (
+                        <button
+                          type="button"
+                          onClick={() => toggleExpanded(row.id)}
+                          disabled={!entry.childCount}
+                          aria-expanded={entry.childCount ? expanded.has(row.id) : undefined}
+                          aria-label={entry.childCount ? `${expanded.has(row.id) ? 'Hide' : 'Show'} ${entry.childCount} sub-item${entry.childCount === 1 ? '' : 's'}` : undefined}
+                          className={`ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-subtle hover:bg-surface-3 ${entry.childCount ? '' : 'invisible'}`}
+                        >
+                          <ChevronRight className={`h-3.5 w-3.5 transition-transform ${expanded.has(row.id) ? 'rotate-90' : ''}`} />
+                        </button>
+                      )}
+                      <EditableValue row={row} prop={p} database={database} ctx={ctx} workspaceId={workspaceId} editable={editable} className="h-full min-w-0 flex-1 rounded-none" />
                       {p.type === 'title' && (
                         <span className="absolute right-1 top-1/2 -translate-y-1/2 group-hover:hidden">
                           <RowEditors rowId={row.id} compact />
@@ -277,4 +307,46 @@ function CalculationCell({ prop, rows, ctx, view, editable }: { prop: PropertyDe
       </Popover>
     </>
   );
+}
+
+interface DisplayRow {
+  row: RowRecord;
+  depth: number;
+  childCount: number;
+}
+
+/**
+ * Order rows as a tree by the sub-items parent property. Rows whose parent isn't in the view
+ * (filtered out, or no parent) are roots. Cycles and very deep chains fall back to roots.
+ */
+function nestRows(rows: RowRecord[], parentPropertyId: string | null, expanded: Set<string>): DisplayRow[] {
+  if (!parentPropertyId) return rows.map((row) => ({ row, depth: 0, childCount: 0 }));
+  const ids = new Set(rows.map((r) => r.id));
+  const children = new Map<string, RowRecord[]>();
+  const roots: RowRecord[] = [];
+  for (const r of rows) {
+    const parent = asStringArray(r.properties[parentPropertyId])[0];
+    if (parent && parent !== r.id && ids.has(parent)) children.set(parent, [...(children.get(parent) ?? []), r]);
+    else roots.push(r);
+  }
+  const out: DisplayRow[] = [];
+  const placed = new Set<string>();
+  const walk = (r: RowRecord, depth: number) => {
+    if (placed.has(r.id)) return;
+    placed.add(r.id);
+    const kids = children.get(r.id) ?? [];
+    out.push({ row: r, depth, childCount: kids.length });
+    if (expanded.has(r.id) && depth < 8) kids.forEach((k) => walk(k, depth + 1));
+    else kids.forEach((k) => markPlaced(k));
+  };
+  // Collapsed descendants count as placed so they don't resurface as roots.
+  const markPlaced = (r: RowRecord) => {
+    if (placed.has(r.id)) return;
+    placed.add(r.id);
+    (children.get(r.id) ?? []).forEach(markPlaced);
+  };
+  roots.forEach((r) => walk(r, 0));
+  // Rows caught in a parent cycle have no root: show them at the top level.
+  for (const r of rows) if (!placed.has(r.id)) walk(r, 0);
+  return out;
 }

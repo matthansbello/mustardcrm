@@ -5,13 +5,18 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowUpDown,
+  CalendarDays,
+  ChartColumn,
+  ClipboardList,
   Columns3,
   Copy,
   Download,
   Eye,
   EyeOff,
   Filter,
+  GanttChart,
   Kanban,
+  LayoutGrid,
   LayoutList,
   Loader2,
   MoreHorizontal,
@@ -19,6 +24,7 @@ import {
   Pencil,
   Plus,
   Search,
+  SlidersHorizontal,
   Square,
   Table2,
   Trash2,
@@ -36,24 +42,77 @@ import { pageHref } from '@/lib/workspace/client/tree';
 import { newId } from '@/lib/workspace/shared/ids';
 import { isGroupable, runQuery } from '@/lib/workspace/shared/query';
 import { bySortKey, keyAfter, keyBefore, lastKey } from '@/lib/workspace/shared/sortKey';
-import type { Database, DatabaseView as View, PropertyDef, PropertyValue, RowRecord } from '@/lib/workspace/shared/types';
+import type { Database, DatabaseView as View, PropertyDef, PropertyValue, ViewType } from '@/lib/workspace/shared/types';
+import { resolveCalendarConfig, resolveChartConfig, resolveGalleryConfig, resolveTimelineConfig } from '@/lib/workspace/shared/views/config';
+import { defaultFormConfig } from '@/lib/workspace/shared/views/form';
 import { BoardView, boardGroupProperty, ListView } from './BoardListViews';
 import { countConditions, FilterEditor, SortEditor } from './FilterSortEditors';
 import { PropertyTypeIcon } from './PropertyMenus';
 import { RowPeek } from './RowPeek';
+import { AutomationsButton } from '@/components/workspace/automations/AutomationsButton';
+import { SheetsExportSettings } from '@/components/workspace/integrations/SheetsExportSettings';
+import { RowTemplatesMenu } from './RowTemplatesMenu';
+import { WorkItemSettings } from './WorkItemSettings';
 import { TableView } from './TableView';
 import { useDatabaseData } from './useDatabaseData';
+import { CalendarView } from './views/CalendarView';
+import { ChartView } from './views/ChartView';
+import { FormView } from './views/FormView';
+import { GalleryView } from './views/GalleryView';
+import { TimelineView } from './views/TimelineView';
+import { VIEW_TYPES_WITH_SETTINGS, ViewSettings } from './views/ViewSettings';
 
-const VIEW_ICON: Record<string, LucideIcon> = { table: Table2, board: Kanban, list: LayoutList };
-const VIEW_LABEL: Record<string, string> = { table: 'Table', board: 'Board', list: 'List' };
-type PhaseOneViewType = 'table' | 'board' | 'list';
+const VIEW_ICON: Record<ViewType, LucideIcon> = {
+  table: Table2,
+  board: Kanban,
+  list: LayoutList,
+  calendar: CalendarDays,
+  timeline: GanttChart,
+  gallery: LayoutGrid,
+  chart: ChartColumn,
+  form: ClipboardList,
+};
+const VIEW_LABEL: Record<ViewType, string> = {
+  table: 'Table',
+  board: 'Board',
+  list: 'List',
+  calendar: 'Calendar',
+  timeline: 'Timeline',
+  gallery: 'Gallery',
+  chart: 'Chart',
+  form: 'Form',
+};
+/** Order of layouts in the add-view menu and the layout switcher. */
+const VIEW_TYPES: ViewType[] = ['table', 'board', 'list', 'calendar', 'timeline', 'gallery', 'chart', 'form'];
+
+/**
+ * Type-specific settings a view needs when it becomes `type` (new view or layout switch).
+ * Existing settings are kept; a form's publish state is never touched here (server-only).
+ */
+function layoutDefaults(database: Database, view: Pick<View, 'calendar' | 'timeline' | 'gallery' | 'chart' | 'form'>, type: ViewType): Partial<View> {
+  switch (type) {
+    case 'calendar':
+      return view.calendar ? {} : { calendar: resolveCalendarConfig(database, view) };
+    case 'timeline':
+      return view.timeline ? {} : { timeline: resolveTimelineConfig(database, view) };
+    case 'gallery':
+      return view.gallery ? {} : { gallery: resolveGalleryConfig(database, view) };
+    case 'chart':
+      return view.chart ? {} : { chart: resolveChartConfig(database, view) };
+    case 'form':
+      return view.form ? {} : { form: defaultFormConfig(database) };
+    default:
+      return {};
+  }
+}
 
 /** Build a new view document for a database. */
-function makeView(database: Database, type: PhaseOneViewType, uid: string, after: string | null, name?: string): View {
+function makeView(database: Database, type: ViewType, uid: string, after: string | null, name?: string): View {
   const now = new Date().toISOString();
   const visible = database.propertyOrder.filter((id) => id !== database.titlePropertyId);
   const group = type === 'board' ? database.propertyOrder.map((id) => database.properties[id]).find((p) => p && (p.type === 'status' || p.type === 'select')) : null;
   return {
+    ...layoutDefaults(database, {}, type),
     id: newId(),
     workspaceId: database.workspaceId,
     databaseId: database.id,
@@ -64,7 +123,7 @@ function makeView(database: Database, type: PhaseOneViewType, uid: string, after
     filter: null,
     sorts: [],
     groupBy: group ? { propertyId: group.id, hideEmpty: false } : null,
-    visibleProperties: type === 'list' ? visible.slice(0, 3) : visible,
+    visibleProperties: type === 'list' || type === 'gallery' || type === 'calendar' ? visible.slice(0, 3) : visible,
     propertyWidths: {},
     calculations: {},
     openPagesIn: 'side_peek',
@@ -76,18 +135,34 @@ function makeView(database: Database, type: PhaseOneViewType, uid: string, after
 }
 
 /**
- * A database rendered through one of its views (table / board / list), with the toolbar
- * for filters, sorts, grouping, visible properties, search, CSV and new rows.
+ * A database rendered through one of its views (table / board / list, and the Phase 3
+ * calendar / timeline / gallery / chart / form views in ./views), with the toolbar for
+ * filters, sorts, grouping, view settings, visible properties, search, CSV and new rows.
  * Used for full-page databases, inline databases and linked views in the editor.
  */
-export function DatabaseView({ databaseId, embedded = false }: { databaseId: string; embedded?: boolean }) {
+export function DatabaseView({
+  databaseId,
+  embedded = false,
+  initialViewId,
+  onViewChange,
+}: {
+  databaseId: string;
+  embedded?: boolean;
+  /** A database block (linked view / dashboard widget) opens on the view it was left on. */
+  initialViewId?: string;
+  onViewChange?: (viewId: string) => void;
+}) {
   const router = useRouter();
   const workspaceId = useWorkspaceStore((s) => s.workspace?.id || '');
   const uid = useWorkspaceStore((s) => s.member?.uid || '');
-  const { database, container, views, rows, pagesById, ctx, editable, loading, error } = useDatabaseData(databaseId);
+  const { database, container, views, rows, pagesById, ctx, editable, loading, error, querySchema, templates } = useDatabaseData(databaseId);
 
   const sortedViews = useMemo(() => [...views].sort(bySortKey), [views]);
-  const [viewId, setViewId] = useState<string | null>(null);
+  const [viewId, setViewIdState] = useState<string | null>(initialViewId || null);
+  const setViewId = (id: string) => {
+    setViewIdState(id);
+    if (id !== initialViewId) onViewChange?.(id);
+  };
   const view = sortedViews.find((v) => v.id === viewId) || sortedViews[0] || null;
 
   const [search, setSearch] = useState('');
@@ -102,13 +177,14 @@ export function DatabaseView({ databaseId, embedded = false }: { databaseId: str
   const [groupAnchor, setGroupAnchor] = useState<HTMLElement | null>(null);
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
   const [addViewAnchor, setAddViewAnchor] = useState<HTMLElement | null>(null);
+  const [settingsAnchor, setSettingsAnchor] = useState<HTMLElement | null>(null);
   const [tabMenu, setTabMenu] = useState<{ view: View; anchor: HTMLElement } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const visibleRows = useMemo(() => {
     if (!database || !view) return [];
-    return runQuery({ rows, schema: database.properties, filter: view.filter, sorts: view.sorts, search, ctx });
-  }, [rows, database, view, search, ctx]);
+    return runQuery({ rows, schema: querySchema, filter: view.filter, sorts: view.sorts, search, ctx });
+  }, [rows, database, view, search, ctx, querySchema]);
 
   // A full-page database creates a default view server-side; repair one that has none
   // (e.g. its last view was deleted) so it always renders.
@@ -132,14 +208,18 @@ export function DatabaseView({ databaseId, embedded = false }: { databaseId: str
     if (next) setPeekId(next.id);
   };
 
-  const newRow = async (initial?: Record<string, PropertyValue>) => {
+  const newRow = async (initial?: Record<string, PropertyValue>, opts: { blank?: boolean } = {}) => {
     if (!database) return;
     try {
       // New rows go to the end of manual order; filters that are simple equalities pre-fill
       // so the row stays visible in the current view.
       const sortKey = keyAfter(lastKey(rows));
       const properties: Record<string, PropertyValue> = { ...prefillFromFilter(view), ...(initial || {}) };
-      const res = await wsApi.createPage({ parent: { type: 'database', id: database.id }, kind: 'page', sortKey, properties });
+      // The database's default template (if it still exists) fills in the rest.
+      const defaultTemplate = !opts.blank && database.defaultTemplateId ? templates.find((t) => t.id === database.defaultTemplateId) : undefined;
+      const res = defaultTemplate
+        ? await wsApi.templateAction(database.id, { action: 'instantiate', templateId: defaultTemplate.id, properties })
+        : await wsApi.createPage({ parent: { type: 'database', id: database.id }, kind: 'page', sortKey, properties });
       if (res.page) {
         if (view?.openPagesIn === 'full_page') router.push(pageHref(workspaceId, res.page.id));
         else setPeekId(res.page.id);
@@ -165,7 +245,7 @@ export function DatabaseView({ databaseId, embedded = false }: { databaseId: str
     else toast.success(`Moved ${ids.length} row${ids.length === 1 ? '' : 's'} to the trash.`);
   };
 
-  const addView = async (type: PhaseOneViewType) => {
+  const addView = async (type: ViewType) => {
     setAddViewAnchor(null);
     if (!database) return;
     const v = makeView(database, type, uid, sortedViews.at(-1)?.sortKey ?? null);
@@ -210,6 +290,19 @@ export function DatabaseView({ databaseId, embedded = false }: { databaseId: str
   }
 
   const filterCount = countConditions(view?.filter);
+  /** Props shared by the Phase 3 views (they render the filtered/sorted rows). */
+  const phase3Props = (v: View) => ({
+    database,
+    view: v,
+    schema: querySchema,
+    rows: visibleRows,
+    pagesById,
+    ctx,
+    editable,
+    workspaceId,
+    onOpenRow: openRow,
+    onNewRow: (init?: Record<string, PropertyValue>) => void newRow(init),
+  });
   const groupProp = view?.type === 'board' ? boardGroupProperty(database, view) : null;
   const showTitle = embedded;
 
@@ -275,11 +368,16 @@ export function DatabaseView({ databaseId, embedded = false }: { databaseId: str
 
         {view && (
           <div className="flex items-center gap-0.5">
-            <ToolbarButton icon={Filter} label="Filter" count={filterCount} onClick={(e) => setFilterAnchor(e.currentTarget)} />
-            <ToolbarButton icon={ArrowUpDown} label="Sort" count={view.sorts.length} onClick={(e) => setSortAnchor(e.currentTarget)} />
+            {view.type !== 'form' && <ToolbarButton icon={Filter} label="Filter" count={filterCount} onClick={(e) => setFilterAnchor(e.currentTarget)} />}
+            {view.type !== 'form' && view.type !== 'chart' && (
+              <ToolbarButton icon={ArrowUpDown} label="Sort" count={view.sorts.length} onClick={(e) => setSortAnchor(e.currentTarget)} />
+            )}
             {view.type === 'board' && <ToolbarButton icon={Columns3} label="Group" onClick={(e) => setGroupAnchor(e.currentTarget)} />}
-            <ToolbarButton icon={Eye} label="Properties" onClick={(e) => setPropsAnchor(e.currentTarget)} />
-            {searchOpen ? (
+            {VIEW_TYPES_WITH_SETTINGS.has(view.type) && <ToolbarButton icon={SlidersHorizontal} label="Settings" onClick={(e) => setSettingsAnchor(e.currentTarget)} />}
+            {view.type !== 'form' && view.type !== 'chart' && view.type !== 'timeline' && (
+              <ToolbarButton icon={Eye} label="Properties" onClick={(e) => setPropsAnchor(e.currentTarget)} />
+            )}
+            {view.type === 'form' ? null : searchOpen ? (
               <div className="flex h-8 items-center gap-1 rounded-md border border-line bg-surface px-2">
                 <Search className="h-3.5 w-3.5 text-fg-subtle" />
                 <input
@@ -311,11 +409,19 @@ export function DatabaseView({ databaseId, embedded = false }: { databaseId: str
             ) : (
               <ToolbarButton icon={Search} label="Search" iconOnly onClick={() => setSearchOpen(true)} />
             )}
+            {container && <AutomationsButton database={database} container={container} editable={editable} />}
             <ToolbarButton icon={MoreHorizontal} label="More" iconOnly onClick={(e) => setMoreAnchor(e.currentTarget)} />
             {editable && (
-              <button type="button" onClick={() => void newRow()} className="btn btn-primary btn-sm ml-1">
-                <Plus className="h-3.5 w-3.5" /> New
-              </button>
+              <span className="ml-1">
+                <RowTemplatesMenu
+                  database={database}
+                  templates={templates}
+                  editable={editable}
+                  onNewRow={() => void newRow()}
+                  onBlankRow={() => void newRow(undefined, { blank: true })}
+                  onOpenRow={openRow}
+                />
+              </span>
             )}
           </div>
         )}
@@ -339,6 +445,16 @@ export function DatabaseView({ databaseId, embedded = false }: { databaseId: str
           <BoardView database={database} view={view} rows={visibleRows} pagesById={pagesById} ctx={ctx} editable={editable} onOpenRow={openRow} onNewRow={(init) => void newRow(init)} />
         ) : view.type === 'list' ? (
           <ListView database={database} view={view} rows={visibleRows} pagesById={pagesById} ctx={ctx} editable={editable} onOpenRow={openRow} onNewRow={(init) => void newRow(init)} />
+        ) : view.type === 'calendar' ? (
+          <CalendarView {...phase3Props(view)} />
+        ) : view.type === 'timeline' ? (
+          <TimelineView {...phase3Props(view)} />
+        ) : view.type === 'gallery' ? (
+          <GalleryView {...phase3Props(view)} />
+        ) : view.type === 'chart' ? (
+          <ChartView {...phase3Props(view)} />
+        ) : view.type === 'form' ? (
+          <FormView {...phase3Props(view)} />
         ) : (
           <TableView
             database={database}
@@ -410,6 +526,9 @@ export function DatabaseView({ databaseId, embedded = false }: { databaseId: str
               </>
             )}
           </Popover>
+          <Popover open={!!settingsAnchor} anchor={settingsAnchor} onClose={() => setSettingsAnchor(null)} align="end" width={280}>
+            <ViewSettings database={database} view={view} schema={querySchema} editable={editable} />
+          </Popover>
           <Popover open={!!propsAnchor} anchor={propsAnchor} onClose={() => setPropsAnchor(null)} align="end" width={260}>
             <MenuLabel>Shown in this view</MenuLabel>
             {database.propertyOrder
@@ -455,7 +574,15 @@ export function DatabaseView({ databaseId, embedded = false }: { databaseId: str
                 {label}
               </MenuItem>
             ))}
+            {editable && (
+              <>
+                <MenuSeparator />
+                <MenuLabel>Work management</MenuLabel>
+                <WorkItemSettings database={database} editable={editable} onDone={() => setMoreAnchor(null)} />
+              </>
+            )}
             <MenuSeparator />
+            <SheetsExportSettings viewId={view.id} editable={editable} />
             <MenuItem icon={Download} onClick={exportCsv}>
               Export view as CSV
             </MenuItem>
@@ -476,7 +603,7 @@ export function DatabaseView({ databaseId, embedded = false }: { databaseId: str
 
       <Popover open={!!addViewAnchor} anchor={addViewAnchor} onClose={() => setAddViewAnchor(null)} width={200}>
         <MenuLabel>Add a view</MenuLabel>
-        {(['table', 'board', 'list'] as const).map((t) => (
+        {VIEW_TYPES.map((t) => (
           <MenuItem key={t} icon={VIEW_ICON[t]} onClick={() => void addView(t)}>
             {VIEW_LABEL[t]}
           </MenuItem>
@@ -591,13 +718,13 @@ function ViewTabMenu({
         />
       </div>
       <MenuLabel>Layout</MenuLabel>
-      {(['table', 'board', 'list'] as const).map((t) => (
+      {VIEW_TYPES.map((t) => (
         <MenuItem
           key={t}
           icon={VIEW_ICON[t]}
           active={view.type === t}
           onClick={() => {
-            const patch: Partial<View> = { type: t };
+            const patch: Partial<View> = { type: t, ...layoutDefaults(database, view, t) };
             if (t === 'board' && !view.groupBy) {
               const g = database.propertyOrder.map((id) => database.properties[id]).find((p) => p && (p.type === 'status' || p.type === 'select'));
               if (g) patch.groupBy = { propertyId: g.id, hideEmpty: false };
@@ -622,6 +749,8 @@ function ViewTabMenu({
             ...view,
             id: newId(),
             name: `${view.name} (copy)`,
+            // A copied form starts unpublished: only the server issues public links (rules).
+            ...(view.form ? { form: { ...view.form, isPublic: false, publicToken: null } } : {}),
             sortKey: views[i + 1] ? keyBefore(views[i + 1].sortKey) : keyAfter(view.sortKey),
             createdAt: now,
             createdBy: uid,

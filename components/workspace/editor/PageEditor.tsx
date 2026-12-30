@@ -26,6 +26,8 @@ import { pageHref } from '@/lib/workspace/client/tree';
 import { uploadPageFile } from '@/lib/workspace/client/upload';
 import { YDOC_FRAGMENT } from '@/lib/workspace/shared/config';
 import { workspaceSchema, type WorkspaceEditor } from './schema';
+import { ButtonBlockHostContext, buttonSlashItem } from './blocks/buttonBlock';
+import { driveEmbedSlashItem } from './blocks/driveEmbed';
 import { MUSTARD_THEME } from './theme';
 import { CommentMarkOnly } from './commentMark';
 
@@ -182,6 +184,7 @@ function BoundEditor({ pageId, workspaceId, editable, sync, onEditor, canComment
   const mentionItems = async (query: string) => mentionSuggestions(editor, query);
 
   return (
+    <ButtonBlockHostContext.Provider value={pageId}>
     <BlockNoteView
       editor={editor}
       editable={editable}
@@ -197,6 +200,7 @@ function BoundEditor({ pageId, workspaceId, editable, sync, onEditor, canComment
       <SuggestionMenuController triggerCharacter="@" getItems={mentionItems} />
       {threadStore && commentsSidebarEl && createPortal(<ThreadsSidebar filter={commentsFilter || 'open'} sort="position" />, commentsSidebarEl)}
     </BlockNoteView>
+    </ButtonBlockHostContext.Provider>
   );
 }
 
@@ -256,6 +260,8 @@ function customSlashItems(
         }
       },
     },
+    buttonSlashItem(editor, group),
+    driveEmbedSlashItem(editor, group),
     ...linkedDatabaseItems(insert),
     {
       title: 'Callout',

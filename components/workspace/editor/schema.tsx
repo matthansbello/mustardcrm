@@ -12,6 +12,9 @@ import { pageHref } from '@/lib/workspace/client/tree';
 import { EMBED_HOST_ALLOWLIST } from '@/lib/workspace/shared/config';
 
 /** Database views are heavy: load them only when a page actually contains one. */
+import { ButtonBlock } from './blocks/buttonBlock';
+import { DriveEmbed } from './blocks/driveEmbed';
+
 const DatabaseBlockView = dynamic(() => import('@/components/workspace/database/DatabaseView').then((m) => m.DatabaseView), {
   ssr: false,
   loading: () => (
@@ -262,21 +265,33 @@ const TableOfContents = createReactBlockSpec(
 // Inline database / linked database view
 // ---------------------------------------------------------------------------
 
-function DatabaseBlockBody({ databaseId }: { databaseId: string }) {
+function DatabaseBlockBody({ databaseId, viewId, onViewChange }: { databaseId: string; viewId: string; onViewChange?: (viewId: string) => void }) {
   if (useContext(PublicRenderContext)) {
     return <p className="rounded-md border border-dashed border-line px-3 py-2 text-sm text-fg-subtle">Databases aren’t shown on published pages.</p>;
   }
   return (
     <div contentEditable={false} className="ws-database-block w-full" onKeyDown={(e) => e.stopPropagation()} onPaste={(e) => e.stopPropagation()}>
-      {databaseId ? <DatabaseBlockView databaseId={databaseId} embedded /> : <p className="text-sm text-fg-subtle">Database missing</p>}
+      {databaseId ? (
+        <DatabaseBlockView databaseId={databaseId} embedded initialViewId={viewId || undefined} onViewChange={onViewChange} />
+      ) : (
+        <p className="text-sm text-fg-subtle">Database missing</p>
+      )}
     </div>
   );
 }
 
 const DatabaseBlock = createReactBlockSpec(
-  { type: 'database', propSchema: { databaseId: { default: '' } }, content: 'none' },
+  // `viewId` pins the block to one of the database's views, so a page of database blocks
+  // (tables, boards, charts) works as a dashboard.
+  { type: 'database', propSchema: { databaseId: { default: '' }, viewId: { default: '' } }, content: 'none' },
   {
-    render: ({ block }) => <DatabaseBlockBody databaseId={block.props.databaseId} />,
+    render: ({ block, editor }) => (
+      <DatabaseBlockBody
+        databaseId={block.props.databaseId}
+        viewId={block.props.viewId}
+        onViewChange={editor.isEditable ? (viewId) => editor.updateBlock(block, { props: { viewId } }) : undefined}
+      />
+    ),
   }
 );
 
@@ -345,6 +360,8 @@ export const workspaceSchema = BlockNoteSchema.create({
     embed: Embed(),
     toc: TableOfContents(),
     database: DatabaseBlock(),
+    button: ButtonBlock(),
+    driveEmbed: DriveEmbed(),
   },
   inlineContentSpecs: {
     ...defaultInlineContentSpecs,

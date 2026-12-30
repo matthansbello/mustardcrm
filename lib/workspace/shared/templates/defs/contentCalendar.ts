@@ -1,0 +1,123 @@
+import { b, day, lead, opt } from '../helpers';
+import type { TemplateDefinition } from '../types';
+
+export const contentCalendar: TemplateDefinition = {
+  id: 'content-calendar',
+  version: 1,
+  name: 'Content Calendar',
+  description: 'Plan posts, videos and newsletters across every channel, from first idea to published, on a calendar, board and gallery.',
+  icon: '📣',
+  category: 'content',
+  root: {
+    kind: 'page',
+    key: 'home',
+    title: 'Content Calendar',
+    icon: '📣',
+    content: [
+      b.callout('Capture ideas freely, then give each piece a publish date and an owner. Anything Scheduled should have its copy and assets attached.', '✍️', 'purple'),
+      b.db('content'),
+      b.h3('Weekly content rhythm'),
+      b.li(lead('Monday: ', 'review last week’s numbers and pick this week’s pieces from Ideas.')),
+      b.li(lead('Wednesday: ', 'drafts ready for review.')),
+      b.li(lead('Friday: ', 'next week scheduled.')),
+    ],
+    children: [
+      {
+        kind: 'database',
+        key: 'content',
+        title: 'Content',
+        icon: '🗓️',
+        inline: true,
+        titleName: 'Title',
+        properties: [
+          {
+            key: 'status',
+            name: 'Status',
+            type: 'status',
+            groups: {
+              todo: [opt('idea', 'Idea', 'gray')],
+              inProgress: [opt('drafting', 'Drafting', 'blue'), opt('review', 'In review', 'purple'), opt('scheduled', 'Scheduled', 'yellow')],
+              complete: [opt('published', 'Published', 'green')],
+            },
+          },
+          { key: 'publish', name: 'Publish date', type: 'date', includeTime: true },
+          {
+            key: 'channels',
+            name: 'Channels',
+            type: 'multi_select',
+            options: [
+              opt('linkedin', 'LinkedIn', 'blue'),
+              opt('instagram', 'Instagram', 'pink'),
+              opt('x', 'X', 'gray'),
+              opt('tiktok', 'TikTok', 'purple'),
+              opt('youtube', 'YouTube', 'red'),
+              opt('blog', 'Blog', 'green'),
+              opt('newsletter', 'Newsletter', 'orange'),
+            ],
+          },
+          {
+            key: 'format',
+            name: 'Format',
+            type: 'select',
+            options: [opt('post', 'Post', 'default'), opt('carousel', 'Carousel', 'yellow'), opt('video', 'Video', 'red'), opt('article', 'Article', 'green'), opt('email', 'Email', 'orange')],
+          },
+          {
+            key: 'pillar',
+            name: 'Pillar',
+            type: 'select',
+            options: [opt('school', 'MustardHQ School', 'yellow'), opt('clientWork', 'Client work', 'blue'), opt('culture', 'Culture', 'pink'), opt('tips', 'Tips & how-tos', 'green')],
+          },
+          { key: 'owner', name: 'Owner', type: 'person', allowMultiple: false },
+          { key: 'assets', name: 'Assets', type: 'files' },
+          { key: 'link', name: 'Live link', type: 'url' },
+        ],
+        views: [
+          { name: 'Calendar', type: 'calendar', calendar: { date: 'publish', mode: 'month', showWeekends: true } },
+          { name: 'Pipeline', type: 'board', groupBy: 'status', visible: ['publish', 'channels', 'owner'] },
+          { name: 'Gallery', type: 'gallery', gallery: { cardPreview: 'files', filesProperty: 'assets', cardSize: 'medium', fitImage: false }, visible: ['status', 'channels', 'publish'] },
+          { name: 'All content', type: 'table', visible: ['status', 'publish', 'channels', 'format', 'pillar', 'owner', 'link'], sorts: [{ property: 'publish', direction: 'asc' }] },
+        ],
+        rows: [
+          { title: 'Graduate spotlight: from accountant to product designer', values: { status: 'published', publish: { offsetDays: -6, time: '09:00' }, channels: ['linkedin', 'instagram'], format: 'carousel', pillar: 'school' } },
+          { title: '5 questions to ask before hiring an agency', values: { status: 'published', publish: { offsetDays: -2, time: '12:00' }, channels: ['blog', 'newsletter'], format: 'article', pillar: 'tips' } },
+          {
+            title: 'Spring cohort applications are open',
+            values: { status: 'scheduled', publish: { offsetDays: 2, time: '09:00' }, channels: ['linkedin', 'instagram', 'x'], format: 'post', pillar: 'school', owner: 'me' },
+            content: [
+              b.h3('Copy'),
+              b.p('Applications for our spring cohort are open. 12 weeks, evenings and Saturdays, taught by people who do the job every day. Link in bio.'),
+              b.h3('Checklist'),
+              b.todo('Graphic approved', true),
+              b.todo('Link tracked with UTM'),
+              b.todo('Scheduled in each channel'),
+            ],
+          },
+          { title: 'Behind the scenes: a client workshop', values: { status: 'review', publish: { offsetDays: 5, time: '17:00' }, channels: ['tiktok', 'instagram'], format: 'video', pillar: 'culture' } },
+          { title: 'Monthly newsletter', values: { status: 'drafting', publish: { offsetDays: 9, time: '08:00' }, channels: ['newsletter'], format: 'email', pillar: 'tips' } },
+          { title: 'Portfolio review live stream', values: { status: 'idea', channels: ['youtube'], format: 'video', pillar: 'school' } },
+          { title: 'Case study: rebuilding a client’s onboarding', values: { status: 'idea', channels: ['blog', 'linkedin'], format: 'article', pillar: 'clientWork' } },
+        ],
+        rowTemplates: [
+          {
+            key: 'postTpl',
+            title: 'Social post',
+            isDefault: true,
+            values: { status: 'idea', format: 'post' },
+            content: [
+              b.h3('Hook'),
+              b.p('The first line people see. Make it specific.'),
+              b.h3('Copy'),
+              b.p(),
+              b.h3('Call to action'),
+              b.p(),
+              b.h3('Checklist'),
+              b.todo('Spelling and tone checked'),
+              b.todo('Alt text written for images'),
+              b.todo('Link tracked with UTM'),
+            ],
+          },
+        ],
+      },
+    ],
+  },
+};

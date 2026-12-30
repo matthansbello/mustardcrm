@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased: Mustard Workspace, Phase 3 (work management and Google)
+
+### Added
+- **Views:** calendar (month/week, drag to reschedule and resize), timeline (zoom, drag, dependency arrows), gallery, chart (bar, line, donut) and form (internal, or a public link; each submission creates a row).
+- **Relations and rollups:** one- and two-way relations with an optional limit of one page; rollups with count, count values, unique, sum, average, min, max, median, range, earliest, latest, percent checked, percent complete and show original. Rollups filter, sort, group and chart like normal properties.
+- **Sub-items** (nested rows in tables) and **dependencies** (Blocked by / Blocking), switched on from a database's More menu.
+- **Row templates:** "New ▾" menu, a default template, and repeats ("every Monday at 10:00").
+- **Project templates:** Projects & Tasks, Sprints, Meeting Notes, Docs Wiki, Content Calendar, Cohort & Class Tracker and OKRs, from Home or the sidebar.
+- **My Tasks** on Home (Overdue, Today, Next 7 days, Later, No due date), plus upcoming Google Calendar events.
+- **Reminders** on date properties, sent to the inbox.
+- **Dashboards:** a database block remembers which view it shows, so a page of linked views works as a dashboard.
+- **Automations:** "When … If … Then …" with 7 triggers and 11 actions, run history, retry, and a loop guard at depth 5. **Buttons** as a property and as a page block.
+- **Google:** per-member connection, Calendar sync for date properties, Drive embeds and attachments, Docs and Sheets import, Sheets export, send a page by Gmail, directory search, Google Chat webhooks.
+- **Admin:** Settings → Maintenance → Rebuild My Tasks (fills My Tasks on rows from before Phase 3).
+- New workspace functions: `wsOnRowWritten`, `wsFireReminders`, `wsRunRecurrences`, the `wsAutomations*` functions and the Google Calendar and Sheets functions.
+
+### Changed
+- Firestore: Phase 3 rules (reminders, automations, integrations, chat webhooks; a client can't mint a public form link) and four new indexes.
+- Rows created by forms, automations and repeats show a label instead of "Unknown".
+
 ## Unreleased: access, contacts and security (2026-12-30)
 
 Deploy in the order given in `docs/runbooks/security-rollout.md`: back-fill contacts before the new rules go live.

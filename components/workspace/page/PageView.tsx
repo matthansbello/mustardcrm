@@ -1,5 +1,7 @@
 'use client';
 
+import { ExportToDriveItems } from '@/components/workspace/integrations/ExportToDrive';
+import { SendAsEmailButton } from '@/components/workspace/integrations/SendAsEmailButton';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -105,6 +107,7 @@ function LoadedPage({ page }: { page: Page }) {
   const router = useRouter();
   const workspace = useWorkspaceStore((s) => s.workspace)!;
   const pages = useWorkspaceStore((s) => s.pages);
+  const isGuest = useWorkspaceStore((s) => s.member?.role === 'guest');
   const members = useWorkspaceStore((s) => s.members);
   const uid = useWorkspaceStore((s) => s.member?.uid || '');
   const isFavorite = useWorkspaceStore((s) => s.favorites.some((f) => f.pageId === page.id));
@@ -353,6 +356,12 @@ function LoadedPage({ page }: { page: Page }) {
           <MenuItem icon={FileDown} disabled={!editor} onClick={exportMarkdown}>
             Export as Markdown
           </MenuItem>
+        )}
+        {!isContainer && !isGuest && (
+          <>
+            <ExportToDriveItems pageId={page.id} onDone={() => setMenuAnchor(null)} />
+            <SendAsEmailButton pageId={page.id} title={page.title} variant="menu" />
+          </>
         )}
         {!isContainer && (
           <MenuItem icon={History} onClick={() => { setMenuAnchor(null); setPanel('history'); }}>

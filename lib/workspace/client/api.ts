@@ -1,6 +1,8 @@
 'use client';
 
 import { auth } from '@/lib/firebase/client';
+import type { DatabaseSchemaAction, TemplateAction } from '@/lib/workspace/shared/databaseSchemas';
+import type { MyTask } from '@/lib/workspace/shared/workItems';
 import type {
   CommentActionInput,
   CreatePageInput,
@@ -78,6 +80,26 @@ export const wsApi = {
     request<{ created: number; ids: string[] }>(`/api/ws/databases/${encodeURIComponent(databaseId)}/rows`, {
       method: 'POST',
       body: JSON.stringify(input),
+    }),
+
+  databaseSchema: (databaseId: string, input: DatabaseSchemaAction) =>
+    request<{ ok: true; propertyId?: string }>(`/api/ws/databases/${encodeURIComponent(databaseId)}/schema`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  templateAction: (databaseId: string, input: TemplateAction) =>
+    request<{ ok: true; page?: Page }>(`/api/ws/databases/${encodeURIComponent(databaseId)}/templates`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  myTasks: () => request<{ tasks: MyTask[]; truncated: boolean }>('/api/ws/my-tasks'),
+
+  backfillWorkItems: (cursor: string | null) =>
+    request<{ processed: number; updated: number; nextCursor: string | null }>('/api/ws/admin/backfill', {
+      method: 'POST',
+      body: JSON.stringify({ task: 'work_items', cursor }),
     }),
 
   search: (q: string, includeArchived = false) =>

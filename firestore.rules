@@ -459,7 +459,8 @@ service cloud.firestore {
     // --- Phase 3: work management, automations, integrations -----------------
 
     // Reminders are created by the server from date values and @date mentions; the
-    // people being reminded can see them. Queries must filter on userIds array-contains me.
+    // people being reminded can see them. Queries must filter on workspaceId and
+    // userIds array-contains me.
     match /ws_reminders/{reminderId} {
       allow get, list: if isAuthenticated()
         && request.auth.uid in resource.data.userIds

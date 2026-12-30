@@ -3,7 +3,9 @@
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { ArrowUpRight, Boxes, Contact, ChevronDown, Home, Inbox, Keyboard, Lock, Plus, Search, Settings, Table2, Trash2, X } from 'lucide-react';
+import { ArrowUpRight, Boxes, Contact, ChevronDown, Home, Inbox, FileInput, Keyboard, LayoutTemplate, Lock, Plus, Search, Settings, Table2, Trash2, X } from 'lucide-react';
+import { TemplateGallery } from '@/components/workspace/templates/TemplateGallery';
+import { ImportFromGoogle } from '@/components/workspace/integrations/ImportFromGoogle';
 import { useUnreadCount } from '@/lib/workspace/client/collabHooks';
 import { LogoMark } from '@/components/brand/Logo';
 import { Avatar } from '@/components/ui/Avatar';
@@ -30,6 +32,8 @@ export function WorkspaceSidebar({ open, onClose, onQuickFind, onShortcuts }: Pr
   const { workspace, member, teamspaces, pages, pagesLoaded, favorites } = useWorkspaceStore();
   const { expanded, toggle } = useExpanded();
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const wsId = workspace?.id || '';
   const uid = member?.uid || '';
 
@@ -162,6 +166,26 @@ export function WorkspaceSidebar({ open, onClose, onQuickFind, onShortcuts }: Pr
 
       <div className="space-y-0.5 border-t border-line px-3 py-2">
         {member?.role !== 'guest' && <NavLink href={`/w/${wsId}/teamspaces`} icon={Boxes} label="Teamspaces" />}
+        <button
+          type="button"
+          onClick={() => setTemplatesOpen(true)}
+          className="flex h-9 w-full items-center gap-2.5 rounded-md px-2 text-sm text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg lg:h-8"
+        >
+          <LayoutTemplate className="h-4 w-4" strokeWidth={1.75} />
+          Templates
+        </button>
+        <TemplateGallery open={templatesOpen} onClose={() => setTemplatesOpen(false)} />
+        {member?.role !== 'guest' && (
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="flex h-9 w-full items-center gap-2.5 rounded-md px-2 text-sm text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg lg:h-8"
+          >
+            <FileInput className="h-4 w-4" strokeWidth={1.75} />
+            Import from Google
+          </button>
+        )}
+        <ImportFromGoogle open={importOpen} onClose={() => setImportOpen(false)} />
         <NavLink href={`/w/${wsId}/trash`} icon={Trash2} label="Trash" />
         {member?.role !== 'guest' && (
           <Link

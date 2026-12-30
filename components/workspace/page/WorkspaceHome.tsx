@@ -1,10 +1,13 @@
 'use client';
 
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Clock, FilePlus2, Search, Star, Table2, Users } from 'lucide-react';
+import { Clock, FilePlus2, LayoutTemplate, Search, Star, Table2, Users } from 'lucide-react';
+import { TemplateGallery } from '@/components/workspace/templates/TemplateGallery';
 import { PageIcon } from '@/components/workspace/PageIcon';
+import { MyTasks } from './MyTasks';
+import { UpcomingEvents } from '@/components/workspace/integrations/UpcomingEvents';
 import { createAndOpen } from '@/lib/workspace/client/actions';
 import { useRecents } from '@/lib/workspace/client/hooks';
 import { useWorkspaceStore } from '@/lib/workspace/client/store';
@@ -24,6 +27,7 @@ export function WorkspaceHome() {
   const { workspace, member, pages, favorites, teamspaces } = useWorkspaceStore();
   const recents = useRecents(12);
   const uid = member?.uid || '';
+  const [templatesOpen, setTemplatesOpen] = useState(false);
 
   useEffect(() => {
     document.title = `Home · ${APP_NAME}`;
@@ -59,10 +63,17 @@ export function WorkspaceHome() {
         <button type="button" className="btn btn-secondary" onClick={() => newPrivate('database')}>
           <Table2 className="h-4 w-4" /> New database
         </button>
+        <button type="button" className="btn btn-secondary" onClick={() => setTemplatesOpen(true)}>
+          <LayoutTemplate className="h-4 w-4" /> Templates
+        </button>
+        <TemplateGallery open={templatesOpen} onClose={() => setTemplatesOpen(false)} />
         <button type="button" className="btn btn-secondary" onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: true }))}>
           <Search className="h-4 w-4" /> Search <span className="kbd ml-1">⌘K</span>
         </button>
       </div>
+
+      <MyTasks />
+      {member?.role !== 'guest' && <UpcomingEvents />}
 
       <Section icon={Clock} title="Recently visited">
         {recentPages.length === 0 ? (

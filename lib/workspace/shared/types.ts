@@ -227,6 +227,8 @@ export type RollupAggregation =
   | 'earliest'
   | 'latest'
   | 'percent_checked'
+  /** Status targets: share of related pages whose status is in the Complete group. */
+  | 'percent_complete'
   | 'show_original';
 
 export type FormulaType = 'number' | 'text' | 'boolean' | 'date' | 'person' | 'page' | 'list' | 'empty';
