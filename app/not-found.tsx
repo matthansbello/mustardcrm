@@ -12,7 +12,7 @@ export default function NotFound() {
         <p className="mt-5 text-sm font-medium text-fg-subtle">404</p>
         <h1 className="mt-1 text-2xl font-semibold text-fg">Page not found</h1>
         <p className="mt-2 text-sm text-fg-muted">The page you’re looking for doesn’t exist or has moved.</p>
-        <Link href="/dashboard" className="btn btn-primary mt-6">
+        <Link href="/" className="btn btn-primary mt-6">
           <ArrowLeft className="h-4 w-4" />
           Back to dashboard
         </Link>

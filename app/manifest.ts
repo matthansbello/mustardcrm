@@ -3,10 +3,10 @@ import type { MetadataRoute } from 'next';
 /** Lets people add Mustard to their phone's home screen with the proper icon and colours. */
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'Mustard CRM',
+    name: 'Mustard',
     short_name: 'Mustard',
-    description: 'CRM and cold email outreach for your team.',
-    start_url: '/dashboard',
+    description: 'Docs, wikis, projects and CRM for your team.',
+    start_url: '/workspace',
     display: 'standalone',
     background_color: '#0b0d12',
     theme_color: '#0b0d12',

@@ -147,8 +147,9 @@ export async function listTrash(ctx: WsContext): Promise<TrashItem[]> {
     .select('title', 'icon', 'ancestorIds', 'databaseId', 'isDatabaseContainer', 'deletedAt', 'deletedWithId', 'acl')
     .get();
   const pages = snap.docs.map((d) => ({ ...(d.data() as Page), id: d.id }));
-  const titles = new Map(pages.map((p) => [p.id, p.title || 'Untitled'] as const));
   const isAdmin = ctx.member?.role === 'owner' || ctx.member?.role === 'admin';
+  // Path labels only come from pages the caller may see; anything else shows as '…'.
+  const titles = new Map(pages.filter((p) => isAdmin || canView(p, ctx.principals)).map((p) => [p.id, p.title || 'Untitled'] as const));
   return pages
     .filter((p) => (!p.deletedWithId || p.deletedWithId === p.id) && (isAdmin || canView(p, ctx.principals)))
     .map((p) => ({

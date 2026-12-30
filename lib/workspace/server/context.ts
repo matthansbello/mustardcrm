@@ -68,12 +68,24 @@ export async function getWsContext(request: Request, opts: { allowNonMember?: bo
 
   const workspaceId = DEFAULT_WORKSPACE_ID;
   const db = admin.adminDb;
-  const snap = await db.collection(COLLECTIONS.members).doc(memberDocId(workspaceId, decoded.uid)).get();
+  const memberRef = db.collection(COLLECTIONS.members).doc(memberDocId(workspaceId, decoded.uid));
+  // The CRM team is the source of truth for non-guest members (the workspace id is the CRM
+  // organization id), so it is checked on every request, not only at bootstrap.
+  const [snap, crmSnap] = await Promise.all([
+    memberRef.get(),
+    db.collection('organizations').doc(workspaceId).collection('users').doc(decoded.uid).get(),
+  ]);
   const member = snap.exists ? (snap.data() as WorkspaceMember) : null;
 
   if (!opts.allowNonMember) {
     if (!member) throw new HttpError(403, 'You are not a member of this workspace.', 'not_member');
     if (member.status !== 'active') throw new HttpError(403, 'Your workspace access is suspended.', 'suspended');
+    if (member.role !== 'guest' && (!crmSnap.exists || crmSnap.get('status') !== 'active')) {
+      // Deactivated or removed in the CRM: suspend here too, so Firestore and Storage rules
+      // (which read ws_members) stop serving them as well.
+      await memberRef.set({ status: 'suspended', updatedAt: new Date().toISOString(), updatedBy: 'system' }, { merge: true }).catch(() => undefined);
+      throw new HttpError(403, 'Your workspace access is suspended.', 'suspended');
+    }
   }
 
   return {

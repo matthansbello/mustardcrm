@@ -51,14 +51,16 @@ export async function bootstrapWorkspace(ctx: WsContext): Promise<{
     if (!crmActive && !existing) {
       return { denied: 'You need to be a member of the Mustard CRM workspace to use the workspace.' as const };
     }
-    if (crmUser && crmUser.status === 'inactive' && existing && existing.role !== 'guest') {
-      // Deactivated in the CRM → suspended here. Guests are managed by the workspace only.
+    if (existing && existing.role !== 'guest' && !crmActive) {
+      // Deactivated or removed in the CRM → suspended here. The CRM is the source of truth
+      // for non-guests (wsOnCrmUserWritten mirrors it too); guests are managed here only.
       tx.set(memberRef, { status: 'suspended', updatedAt: now, updatedBy: 'system' }, { merge: true });
       return { denied: 'Your workspace access has been suspended.' as const };
     }
-    if (existing && existing.status === 'suspended') {
+    if (existing && existing.role === 'guest' && existing.status === 'suspended') {
       return { denied: 'Your workspace access has been suspended.' as const };
     }
+    // A non-guest who is active in the CRM again is re-activated below.
 
     // --- Workspace -------------------------------------------------------------
     let workspace: Workspace;
@@ -138,7 +140,7 @@ export async function bootstrapWorkspace(ctx: WsContext): Promise<{
     // `principals` lets security rules match teamspace tokens with hasAny().
     tx.set(memberRef, { ...member, principals: principalsFor(uid, workspaceId, role, teamspaceIds) });
     // Keep the General teamspace's member list in step (Phase 2 teamspace UI lists it).
-    if (generalSnap.exists && !(general.memberIds || []).includes(uid) && teamspaceIds.includes(general.id)) {
+    if (generalSnap.exists && role !== 'guest' && !(general.memberIds || []).includes(uid) && teamspaceIds.includes(general.id)) {
       tx.update(generalRef, { memberIds: FieldValue.arrayUnion(uid) });
     }
     return { workspace, member, general };

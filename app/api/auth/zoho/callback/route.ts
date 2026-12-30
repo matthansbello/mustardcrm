@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
 import { encryptToken, decryptToken, verifyOAuthState } from '@/lib/crypto';
+import { oauthNonceMatches } from '@/lib/auth/oauthNonce';
 import { getAppUrl, getZohoRedirectUri } from '@/lib/appUrl';
 import {
   defaultAccountsServer,
@@ -28,6 +29,8 @@ export async function GET(request: Request) {
   const state = verifyOAuthState(searchParams.get('state') || '');
   if (!code) return fail('missing_code');
   if (!state || state.provider !== 'zoho' || !state.userId || !state.orgId) return fail('invalid_state');
+  // The browser finishing the flow must be the one that started it (see lib/auth/oauthNonce.ts).
+  if (!oauthNonceMatches(request, state.nonce)) return fail('session_mismatch');
 
   // Zoho says which data centre the user is in. Only accept real Zoho hosts — we send our client secret there.
   const rawServer = searchParams.get('accounts-server');

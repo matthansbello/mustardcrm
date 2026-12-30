@@ -7,15 +7,17 @@
  * Next.js app and the collab server: one implementation of notifications, activity and purge.
  */
 import { getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import { logger } from 'firebase-functions';
-import { onDocumentUpdated } from 'firebase-functions/v2/firestore';
+import { onDocumentUpdated, onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { purgePageTree } from '../../lib/workspace/core/purge';
 import { coreEnvFromProcess, notify, recordActivity } from '../../lib/workspace/core/records';
 import { APP_NAME, COLLECTIONS, DEFAULT_TIMEZONE, TRASH_RETENTION_DAYS, VERSION_RETENTION_DAYS } from '../../lib/workspace/shared/config';
 import { describeNotification, notificationLink } from '../../lib/workspace/shared/notifications';
+import { principalsFor, workspaceRoleFromCrm } from '../../lib/workspace/shared/permissions';
 import { diffProperties } from '../../lib/workspace/shared/propertyDiff';
 import { DEFAULT_NOTIFICATION_PREFS, type Database, type Page, type PageVersion, type WorkspaceMember, type WsNotification } from '../../lib/workspace/shared/types';
 
@@ -27,6 +29,44 @@ const db = (): Firestore => getFirestore();
 const bucket = () => getStorage().bucket();
 const memberId = (workspaceId: string, uid: string) => `${workspaceId}_${uid}`;
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+// ---------------------------------------------------------------------------
+// CRM team changes → workspace membership
+// ---------------------------------------------------------------------------
+
+/**
+ * The CRM team is the source of truth for non-guest workspace members (the workspace id is
+ * the CRM organization id). Deactivating or removing someone in the CRM suspends their
+ * workspace membership at once, which the Firestore and Storage rules read, and ends their
+ * sessions; a CRM role change updates their workspace role. Re-activation happens at their
+ * next sign-in (/api/ws/bootstrap). This only reads the CRM document; it never writes it.
+ */
+export const wsOnCrmUserWritten = onDocumentWritten({ document: 'organizations/{orgId}/users/{uid}', region: REGION }, async (event) => {
+  const { orgId, uid } = event.params;
+  const ref = db().collection(COLLECTIONS.members).doc(memberId(orgId, uid));
+  const snap = await ref.get();
+  if (!snap.exists) return;
+  const member = snap.data() as WorkspaceMember;
+  if (member.role === 'guest') return;
+
+  const before = event.data?.before.data();
+  const after = event.data?.after.data();
+  const now = new Date().toISOString();
+  if (!after || after.status !== 'active') {
+    if (member.status !== 'suspended') await ref.set({ status: 'suspended', updatedAt: now, updatedBy: 'system' }, { merge: true });
+    if (before?.status === 'active') {
+      await getAuth().revokeRefreshTokens(uid).catch((err) => logger.warn('revokeRefreshTokens failed', { uid, message: err instanceof Error ? err.message : String(err) }));
+    }
+    logger.info('Workspace member suspended after CRM change', { orgId, uid });
+    return;
+  }
+  if (member.role !== 'owner') {
+    const role = workspaceRoleFromCrm(after.role);
+    if (role !== member.role) {
+      await ref.set({ role, principals: principalsFor(uid, orgId, role, member.teamspaceIds || []), updatedAt: now, updatedBy: 'system' }, { merge: true });
+    }
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Page changes → Updates feed + "assigned" notifications
@@ -264,3 +304,10 @@ export const wsPurgeTrash = onSchedule(
     logger.info('wsPurgeTrash finished', { roots, purged, cutoff });
   }
 );
+
+// ---------------------------------------------------------------------------
+// Phase 3 (each area keeps its functions in its own file)
+// ---------------------------------------------------------------------------
+export * from './workManagement';
+export * from './automations';
+export * from './google';

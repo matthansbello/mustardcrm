@@ -37,8 +37,10 @@ export async function importContacts(params: {
   const jobId = `import_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const startedAt = new Date().toISOString();
 
-  const existing = await getExistingEmailIndex(orgId);
   const valid = rows.filter((r) => r.isValid);
+  // Includes other people's contacts (as null ids): an address that's already someone's
+  // contact is skipped rather than duplicated as a second, private copy.
+  const existing = await getExistingEmailIndex(orgId, valid.map((r) => r.email));
   const toCreate = valid.filter((r) => !existing.has(r.email));
   const existingDuplicates = valid.length - toCreate.length;
   const fileDuplicates = rows.filter((r) => r.error === 'Duplicate email within file').length;
@@ -65,7 +67,8 @@ export async function importContacts(params: {
     : 0;
   if (!toCreate.length) onProgress?.(1, 1);
 
-  // People in the file who were already in the workspace join the list too.
+  // People in the file who were already in the workspace join the list too (only contacts
+  // you can see: other people's stay untouched).
   const existingIds = listId
     ? [...new Set(valid.map((r) => existing.get(r.email)).filter((id): id is string => Boolean(id)))]
     : [];

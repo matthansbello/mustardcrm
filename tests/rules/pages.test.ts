@@ -255,6 +255,13 @@ describe('ws_pages update', () => {
     await assertFails(upd(null, 'pub', { title: 'x' }));
   });
 
+  it('every edit must name its author (updatedBy = caller)', async () => {
+    // 'pub' was last edited by the owner: an edit that leaves updatedBy alone would credit them.
+    await assertFails(upd(U.alice, 'pub', { title: 'y', updatedAt: 'now' }));
+    await assertFails(upd(U.alice, 'pub', { title: 'y', ...stamp(U.alice), updatedBy: U.bob }));
+    await assertSucceeds(upd(U.alice, 'pub', { title: 'x', ...stamp(U.alice) }));
+  });
+
   const serverOnly: Record<string, unknown> = {
     acl: { owners: [U.bob], editors: [], commenters: [], viewers: [] },
     aclReaders: [U.bob],

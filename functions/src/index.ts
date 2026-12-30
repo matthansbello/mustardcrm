@@ -7,6 +7,26 @@ import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { onMessagePublished } from 'firebase-functions/v2/pubsub';
 import { google } from 'googleapis';
 import * as crypto from 'crypto';
+function secretMatches(provided: string | undefined, expected: string | undefined): boolean {
+  if (!provided || !expected) return false;
+  const a = crypto.createHash('sha256').update(provided).digest();
+  const b = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+/** Must match signTracking() in lib/email/tracking.ts. */
+function trackingKey(): Buffer | null {
+  const secret = process.env.TOKEN_ENCRYPTION_KEY;
+  return secret ? crypto.createHash('sha256').update(`mustard-tracking:${secret}`).digest() : null;
+}
+function signTracking(eventId: string, target: string): string {
+  const key = trackingKey();
+  return key ? crypto.createHmac('sha256', key).update(`${eventId}\n${target}`).digest('base64url').slice(0, 32) : '';
+}
+function trackingSignatureValid(eventId: string, target: string, sig: unknown): boolean {
+  const expected = signTracking(eventId, target);
+  if (!expected || typeof sig !== 'string' || sig.length !== expected.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+}
 import { listZohoMessagesSince, refreshZohoAccessToken, sendZohoMail, ZohoApiError } from './zoho';
 
 if (!getApps().length) {
@@ -86,13 +106,18 @@ function buildTrackedHtml(opts: TrackingOpts): string {
     sequenceId: opts.sequenceId,
     contactId: opts.contactId,
   });
-  const pixel = `<img src="${baseUrl}/api/track/open?${params}" width="1" height="1" style="display:none" alt="" />`;
+  const pixelParams = new URLSearchParams(params);
+  const openSig = signTracking(opts.eventId, 'open');
+  if (openSig) pixelParams.set('sig', openSig);
+  const pixel = `<img src="${baseUrl}/api/track/open?${pixelParams}" width="1" height="1" style="display:none" alt="" />`;
   // Plain-text bodies (maybe with an inline <a> link) keep their line breaks.
   const isLayoutHtml = /<(p|div|br|table|ul|ol|li|h[1-6]|html|body)\b/i.test(opts.bodyHtml);
   let html = isLayoutHtml ? opts.bodyHtml : linkifyPlainText(opts.bodyHtml).replace(/\r?\n/g, '<br/>');
   html = html.replace(/href="(https?:\/\/[^"]+)"/g, (_, url) => {
     const p = new URLSearchParams(params);
     p.set('targetUrl', url);
+    const sig = signTracking(opts.eventId, url);
+    if (sig) p.set('sig', sig);
     return `href="${baseUrl}/api/track/click?${p}"`;
   });
   return `${html}\n${pixel}`;
@@ -298,6 +323,12 @@ async function sendOneEnrollment(params: {
     return { kind: 'skipped' };
   }
   const contact: DocData = { ...contactSnap.data()!, id: contactSnap.id };
+  // Contacts are per-person (ADR-021): a sequence only emails contacts its sender can see.
+  // (Contacts from before per-person visibility have no visibleTo yet and still send.)
+  if (sender.role !== 'admin' && Array.isArray(contact.visibleTo) && !contact.visibleTo.includes(senderUserId)) {
+    await enrDoc.ref.update({ status: 'error', nextSendDueAt: null, lastError: 'contact_not_shared', updatedAt: stamp() });
+    return { kind: 'skipped' };
+  }
   // People who unsubscribed or bounced after being enrolled are never emailed again.
   if (contact.lifecycleStage === 'unsubscribed' || contact.lifecycleStage === 'bounced') {
     await enrDoc.ref.update({ status: contact.lifecycleStage, nextSendDueAt: null, updatedAt: stamp() });
@@ -400,6 +431,8 @@ async function sendOneEnrollment(params: {
         stepIndex,
         type: 'sent',
         timestamp: now,
+        // Links in this email are signed: unsigned tracking requests for it are rejected.
+        signedLinks: trackingKey() !== null,
         metadata: {
           messageId,
           threadId,
@@ -720,7 +753,8 @@ async function sendDueForSequence(orgId: string, seqDoc: FirebaseFirestore.Query
   }
   if (window && !isWithinSendingWindow(window)) return 0;
 
-  const cap = sequence.settings?.dailyCapPerMailbox || 50;
+  // Clamp: the cap is client-written (the app offers at most 500/day).
+  const cap = Math.max(1, Math.min(Number(sequence.settings?.dailyCapPerMailbox) || 50, 500));
   const budgets = new Map<string, number>();
   const ready = new Map<string, { sender: DocData; token: DocData }>();
   const problems: string[] = [];
@@ -840,8 +874,8 @@ export const onSequenceTick = onSchedule(
  * HTTP trigger for local/dev cron (protected by CRON_SECRET)
  */
 export const sequenceTickHttp = onRequest({ timeoutSeconds: 540 }, async (req, res) => {
-  const secret = req.get('x-cron-secret') || req.query.secret;
-  if (!process.env.CRON_SECRET || secret !== process.env.CRON_SECRET) {
+  // Header only (query strings end up in logs), compared in constant time.
+  if (!secretMatches(req.get('x-cron-secret'), process.env.CRON_SECRET)) {
     res.status(401).send('Unauthorized');
     return;
   }
@@ -865,6 +899,13 @@ export const onImportJobCreated = onDocumentCreated(
     // The web app imports rows itself and records the job as "completed";
     // only process jobs explicitly queued for the server with an uploaded file.
     if (job.status !== 'pending' || !job.storagePath) return;
+    // storagePath is client-written: only this org's import uploads may be read (the Admin SDK
+    // would otherwise read any file in the bucket, e.g. workspace uploads or another org's data).
+    const importPrefix = `organizations/${orgId}/imports/`;
+    if (typeof job.storagePath !== 'string' || !job.storagePath.startsWith(importPrefix) || job.storagePath.includes('..')) {
+      await jobRef.update({ status: 'failed', error: 'Invalid upload path', updatedAt: new Date().toISOString() });
+      return;
+    }
 
     await jobRef.update({ status: 'validating', updatedAt: new Date().toISOString() });
 
@@ -950,6 +991,8 @@ export const onImportJobCreated = onDocumentCreated(
           companyName: get('companyName') || '',
           tags: ['csv_import'],
           ownerId: job.ownerId || '',
+          // Per-person contacts (ADR-021): the importer owns and sees them; admins see all.
+          visibleTo: job.ownerId ? [job.ownerId] : [],
           lifecycleStage: 'lead',
           customFields: {},
           createdAt: now,
@@ -1002,13 +1045,30 @@ export const onImportJobCreated = onDocumentCreated(
 /**
  * Open tracking pixel
  */
-export const trackOpen = onRequest(async (req, res) => {
+/**
+ * The real "sent" event behind a tracking request, or null when it can't be trusted: ids come
+ * from the stored event (not the query), and emails sent with signed links need a valid `sig`.
+ */
+async function trustedSend(req: { query: Record<string, unknown> }, target: string) {
   const eventId = String(req.query.eventId || '');
   const orgId = String(req.query.orgId || '');
-  const sequenceId = String(req.query.sequenceId || '');
-  const contactId = String(req.query.contactId || '');
+  const id = /^[A-Za-z0-9_-]{1,200}$/;
+  if (!id.test(eventId) || !id.test(orgId)) return null;
+  const snap = await db.collection('organizations').doc(orgId).collection('emailEvents').doc(eventId).get();
+  const sent = snap.data();
+  if (!snap.exists || !sent || sent.type !== 'sent') return null;
+  if (sent.signedLinks && !trackingSignatureValid(eventId, target, req.query.sig)) return null;
+  return { eventId, orgId, sequenceId: String(sent.sequenceId || ''), contactId: String(sent.contactId || '') };
+}
 
-  if (eventId && orgId) {
+export const trackOpen = onRequest(async (req, res) => {
+  const send = await trustedSend(req, 'open').catch(() => null);
+  const eventId = send?.eventId || '';
+  const orgId = send?.orgId || '';
+  const sequenceId = send?.sequenceId || '';
+  const contactId = send?.contactId || '';
+
+  if (send) {
     try {
       const parent = await db
         .collection('organizations')
@@ -1060,13 +1120,15 @@ export const trackOpen = onRequest(async (req, res) => {
  * Click tracking redirect
  */
 export const trackClick = onRequest(async (req, res) => {
-  const eventId = String(req.query.eventId || '');
-  const orgId = String(req.query.orgId || '');
-  const sequenceId = String(req.query.sequenceId || '');
-  const contactId = String(req.query.contactId || '');
-  const targetUrl = String(req.query.targetUrl || '/');
+  const targetUrl = String(req.query.targetUrl || '');
+  // Only links of real sends count and redirect off-site (no open redirect).
+  const send = targetUrl ? await trustedSend(req, targetUrl).catch(() => null) : null;
+  const eventId = send?.eventId || '';
+  const orgId = send?.orgId || '';
+  const sequenceId = send?.sequenceId || '';
+  const contactId = send?.contactId || '';
 
-  if (eventId && orgId) {
+  if (send) {
     try {
       const clickId = `click_${eventId}_${Date.now()}`;
       await db
@@ -1093,7 +1155,7 @@ export const trackClick = onRequest(async (req, res) => {
   let destination = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || '/').replace(/\/+$/, '') || '/';
   try {
     const parsed = new URL(targetUrl);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') destination = parsed.toString();
+    if (send && (parsed.protocol === 'https:' || parsed.protocol === 'http:')) destination = parsed.toString();
   } catch {
     // malformed target — fall back to the app
   }
@@ -1253,7 +1315,8 @@ export const refreshGoogleTokens = onSchedule('every 6 hours', async () => {
         );
       }
     } catch (err) {
-      console.warn('Token refresh failed for', doc.id, err);
+      // Message only: the full gaxios error can include the request body (refresh token).
+      console.warn('Token refresh failed for', doc.id, err instanceof Error ? err.message : String(err));
       // Mark needs_reauth on user docs if we can find orgId
       if (data.orgId) {
         await db

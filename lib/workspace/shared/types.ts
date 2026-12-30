@@ -163,6 +163,20 @@ export interface Page extends Audit {
   /** When a whole subtree is trashed together, the id of the page the user deleted. */
   deletedWithId?: string | null;
   templateOf?: string | null;
+  /**
+   * A database row template (Phase 3): lives in the database (`databaseId` set) but is not a
+   * row. Rows queries skip it; "New" offers it; recurring templates create rows on schedule.
+   */
+  isTemplate?: boolean;
+  /** Recurrence for a row template (server-managed `nextRunAt`). */
+  recurrence?: Recurrence | null;
+  /** How a row was created, when not by hand (server-written): powers the form_submitted trigger. */
+  source?: { kind: 'form' | 'template' | 'recurrence' | 'automation' | 'import'; id?: string | null } | null;
+  /**
+   * Server-written with automation writes: how many automation steps led to this write.
+   * Only meaningful when `updatedBy` is `automation:{id}`; a person's edit counts as depth 0.
+   */
+  automationDepth?: number;
   lastEditedAt: ISODate;
   lastEditedBy: string;
   /** Sequential number for `unique_id` properties (database rows only). */
@@ -237,6 +251,8 @@ export type PropertyDef =
       includeTime: boolean;
       dateFormat: 'relative' | 'short' | 'long' | 'iso';
       timezone?: string;
+      /** Google Calendar sync for this date property (Phase 3, §8.3); server-managed. */
+      syncToGoogleCalendar?: CalendarSyncConfig | null;
     })
   | (PropertyBase & { type: 'person'; allowMultiple: boolean })
   | (PropertyBase & { type: 'files' })
@@ -258,7 +274,9 @@ export type PropertyDef =
   | (PropertyBase & { type: 'formula'; expression: string; compiled?: string; resultType?: FormulaType })
   | (PropertyBase & { type: 'created_time' | 'created_by' | 'last_edited_time' | 'last_edited_by' })
   | (PropertyBase & { type: 'unique_id'; prefix?: string })
-  | (PropertyBase & { type: 'crm_link'; crmCollection: string });
+  | (PropertyBase & { type: 'crm_link'; crmCollection: string })
+  /** Runs automation actions on the row when clicked (Phase 3, §8.2). Not stored on rows. */
+  | (PropertyBase & { type: 'button'; label?: string; actions: AutomationAction[] });
 
 export type PropertyType = PropertyDef['type'];
 
@@ -287,6 +305,18 @@ export interface DateValue {
   /** ISO date (`2026-01-31`) or date-time. */
   start: string;
   end?: string | null;
+  /** Reminder before `start` (Phase 3). Turned into a ws_reminders doc by the server. */
+  reminder?: ReminderSpec | null;
+}
+
+/**
+ * When to remind. `minutesBefore` counts back from the start (for an all-day date, from
+ * `atTime` on that day, default 09:00 in the workspace timezone). 0 = at the time.
+ */
+export interface ReminderSpec {
+  minutesBefore: number;
+  /** HH:mm for all-day dates. */
+  atTime?: string;
 }
 
 export interface FileValue {
@@ -327,6 +357,13 @@ export interface Database extends Audit {
   rowCount: number;
   /** Last allocated `unique_id` number. Server-written. */
   rowCounter: number;
+  /**
+   * Sub-items (§8.1): a two-way self-relation. `parentPropertyId` holds the parent row (limit
+   * 1) and `childrenPropertyId` its sub-items. Tables show sub-items nested under parents.
+   */
+  subItems?: { parentPropertyId: string; childrenPropertyId: string } | null;
+  /** Dependencies (§8.1): a two-way self-relation "Blocked by" / "Blocking". */
+  dependencies?: { blockedByPropertyId: string; blockingPropertyId: string } | null;
 }
 
 // --- Filters / sorts (shared query engine, lib/workspace/shared/query) -----
@@ -405,6 +442,9 @@ export type ViewType = 'table' | 'board' | 'calendar' | 'timeline' | 'list' | 'g
 /** View types available in Phase 1. */
 export const PHASE1_VIEW_TYPES = ['table', 'board', 'list'] as const satisfies readonly ViewType[];
 
+/** All view types (Phase 3). */
+export const ALL_VIEW_TYPES = ['table', 'board', 'list', 'calendar', 'timeline', 'gallery', 'chart', 'form'] as const satisfies readonly ViewType[];
+
 export interface DatabaseView extends Audit {
   id: string;
   databaseId: string;
@@ -423,6 +463,75 @@ export interface DatabaseView extends Audit {
   board?: { cardPreview: 'none' | 'cover' | 'content'; cardSize: 'small' | 'medium' | 'large' } | null;
   /** How rows open from this view. */
   openPagesIn?: 'side_peek' | 'center_peek' | 'full_page';
+  calendar?: CalendarViewConfig | null;
+  timeline?: TimelineViewConfig | null;
+  gallery?: GalleryViewConfig | null;
+  chart?: ChartViewConfig | null;
+  form?: FormViewConfig | null;
+}
+
+// --- Phase 3 view settings (§3.3, §8.1) -------------------------------------
+
+export interface CalendarViewConfig {
+  /** A date property (or created/last edited time). */
+  datePropertyId: string;
+  mode: 'month' | 'week';
+  showWeekends: boolean;
+}
+
+export interface TimelineViewConfig {
+  startPropertyId: string;
+  /** Optional separate end property; otherwise the start property's `end`. */
+  endPropertyId?: string | null;
+  zoom: 'day' | 'week' | 'month' | 'quarter';
+  /** Draw arrows for the database's dependencies relation. */
+  showDependencies: boolean;
+  /** Properties shown in the left-hand table. */
+  tableProperties?: string[];
+}
+
+export interface GalleryViewConfig {
+  cardPreview: 'none' | 'cover' | 'content' | 'files';
+  /** Files property used when cardPreview is 'files'. */
+  filesPropertyId?: string | null;
+  cardSize: 'small' | 'medium' | 'large';
+  fitImage: boolean;
+}
+
+export type ChartAggregation = 'count' | 'sum' | 'avg' | 'min' | 'max' | 'median';
+
+export interface ChartViewConfig {
+  chartType: 'bar' | 'line' | 'donut';
+  /** Category axis: select / status / person / checkbox / date (bucketed) property. */
+  xPropertyId: string;
+  /** For dates: how to bucket. */
+  dateBucket?: 'day' | 'week' | 'month' | 'quarter' | 'year';
+  yAggregation: ChartAggregation;
+  /** Number property aggregated (ignored for 'count'). */
+  yPropertyId?: string | null;
+  /** Optional series split (stacked bars / multiple lines). */
+  groupPropertyId?: string | null;
+}
+
+export interface FormField {
+  propertyId: string;
+  /** Question text; defaults to the property name. */
+  label?: string;
+  description?: string;
+  required: boolean;
+}
+
+export interface FormViewConfig {
+  title: string;
+  description: string;
+  fields: FormField[];
+  /** Anyone with the link can submit (no sign-in). Submissions still create rows. */
+  isPublic: boolean;
+  /** Server-generated when the form is made public; looked up by the public route. */
+  publicToken?: string | null;
+  submitMessage: string;
+  /** Allow file uploads for files properties (public forms upload through the server). */
+  allowFileUploads: boolean;
 }
 
 /** A row as the query engine sees it: the page plus its resolved computed values. */
@@ -620,3 +729,209 @@ export interface PageStats {
   uniqueViewers: number;
   lastViewedAt: ISODate | null;
 }
+
+// ---------------------------------------------------------------------------
+// Phase 3: work management, automations, Google integrations (§3.5, §8)
+// ---------------------------------------------------------------------------
+
+/** Server-derived, query-friendly fields on `page.computed` (clients can't write them). */
+export interface PageComputed {
+  /** Everyone in any person property of a row: powers My Tasks. */
+  assigneeIds?: string[];
+  /** Start of the row's due date (first date property named like "Due", else the first date property). */
+  dueAt?: string | null;
+  /** Whether the row's status is in the Complete group (or its first checkbox is ticked). */
+  done?: boolean;
+  [key: string]: unknown;
+}
+
+/**
+ * Recurrence of a row template. Times are wall-clock in `timezone`.
+ * - daily: every `interval` days
+ * - weekly: on `weekdays` (0 = Sunday) every `interval` weeks
+ * - monthly: on `dayOfMonth` (1–31, clamped to the month's length) every `interval` months
+ */
+export interface Recurrence {
+  frequency: 'daily' | 'weekly' | 'monthly';
+  interval: number;
+  weekdays?: number[];
+  dayOfMonth?: number;
+  /** HH:mm */
+  time: string;
+  timezone: string;
+  /** Server-written: next time a row is created. */
+  nextRunAt?: ISODate | null;
+  lastRunAt?: ISODate | null;
+  enabled: boolean;
+}
+
+/** ws_reminders/{id}: server-written; read by the people it reminds. */
+export interface Reminder {
+  id: string;
+  workspaceId: string;
+  pageId: string;
+  /** Set for date-property reminders. */
+  propertyId?: string | null;
+  /** Set for inline @date reminders in page content. */
+  blockId?: string | null;
+  userIds: string[];
+  fireAt: ISODate;
+  firedAt: ISODate | null;
+  /** Shown in the notification. */
+  label: string;
+  createdAt: ISODate;
+  updatedAt: ISODate;
+}
+
+// --- Automations (§8.2) -----------------------------------------------------
+
+export type AutomationTrigger =
+  | { type: 'page_added' }
+  | { type: 'property_edited'; propertyId: string; condition?: FilterCondition | null }
+  | { type: 'date_arrives'; propertyId: string; offsetDays?: number; time?: string }
+  | { type: 'scheduled'; cron: string; timezone: string }
+  | { type: 'form_submitted'; viewId?: string | null }
+  | { type: 'button_clicked'; propertyId?: string | null }
+  | { type: 'webhook' };
+
+/**
+ * A value an action writes. `trigger_user` = whoever caused the run; `now`/`today` resolve at
+ * run time; `relation_add` appends page ids to a relation.
+ */
+export type ActionValue =
+  | { kind: 'literal'; value: PropertyValue }
+  | { kind: 'trigger_user' }
+  | { kind: 'now' }
+  | { kind: 'today'; offsetDays?: number }
+  | { kind: 'clear' }
+  | { kind: 'relation_add'; pageIds: string[] }
+  | { kind: 'trigger_page' };
+
+export type AutomationAction =
+  | { type: 'set_properties'; values: Record<string, ActionValue> }
+  | { type: 'add_page'; databaseId: string; templateId?: string | null; title?: string; values?: Record<string, ActionValue> }
+  | { type: 'edit_pages'; databaseId: string; filter: FilterGroup | null; values: Record<string, ActionValue> }
+  | { type: 'notify'; userIds: string[]; includePersonPropertyIds?: string[]; message: string }
+  | { type: 'send_email'; to: string[]; includePersonPropertyIds?: string[]; subject: string; body: string }
+  | { type: 'google_chat'; webhookId: string; message: string }
+  | { type: 'google_calendar_event'; calendarId: string; datePropertyId: string; titleTemplate?: string; addMeet?: boolean; attendeePropertyIds?: string[] }
+  | { type: 'webhook'; url: string; includeProperties: boolean }
+  | { type: 'ai_autofill'; propertyIds: string[] }
+  | { type: 'duplicate_page' }
+  | { type: 'archive_page' };
+
+/** ws_automations/{id}: written through /api/ws/automations (server-validated). */
+export interface Automation extends Audit {
+  id: string;
+  databaseId: string;
+  /** Denormalised so rules need one get() (same as views). */
+  containerPageId: string;
+  name: string;
+  enabled: boolean;
+  trigger: AutomationTrigger;
+  conditions: FilterGroup | null;
+  actions: AutomationAction[];
+  runCount: number;
+  lastRunAt: ISODate | null;
+  lastError: string | null;
+  /** Server-only: hashed secret for webhook triggers (the URL is shown once). */
+  webhookSecretHash?: string | null;
+  /** Server-written for scheduled / date triggers. */
+  nextRunAt?: ISODate | null;
+}
+
+/** ws_automation_runs/{id}: run log (kept 30 days). */
+export interface AutomationRun {
+  id: string;
+  workspaceId: string;
+  automationId: string;
+  databaseId: string;
+  containerPageId: string;
+  pageId: string | null;
+  status: 'success' | 'failed' | 'skipped';
+  error: string | null;
+  /** Trigger payload kept for retries. */
+  triggerType: AutomationTrigger['type'];
+  actorId: string | null;
+  depth: number;
+  startedAt: ISODate;
+  finishedAt: ISODate | null;
+  /** Set when this run is a retry of another. */
+  retryOf?: string | null;
+}
+
+/** Writes made by automations carry this in `updatedBy`. */
+export const automationActor = (automationId: string) => `automation:${automationId}`;
+
+/** Loop guard: automation-caused writes deeper than this are not acted on (§8.2). */
+export const MAX_AUTOMATION_DEPTH = 5;
+
+// --- Google integrations (§3.5, §8.3) ----------------------------------------
+
+export type GoogleFeature = 'calendar' | 'drive' | 'sheets' | 'gmail' | 'directory';
+
+/** ws_integrations/{uid}_google: connection status, readable by its owner. Tokens live in ws_secrets_oauth. */
+export interface WsIntegration {
+  id: string;
+  uid: string;
+  workspaceId: string;
+  provider: 'google';
+  email: string;
+  scopes: string[];
+  features: GoogleFeature[];
+  status: 'connected' | 'error' | 'revoked';
+  connectedAt: ISODate;
+  lastSyncAt: ISODate | null;
+  lastError: string | null;
+}
+
+/** Per date property: which calendar rows sync to (stored on the property definition). */
+export interface CalendarSyncConfig {
+  enabled: boolean;
+  /** The Google account (workspace member) whose token is used. */
+  ownerUid: string;
+  calendarId: string;
+  calendarName?: string;
+  direction: 'push' | 'two_way';
+  addAssigneesAsAttendees: boolean;
+  /** Generate a Google Meet link for rows where this checkbox/select says it's a meeting (optional). */
+  meetPropertyId?: string | null;
+}
+
+/** ws_calendar_links/{pageId}_{propertyId}: server-only mapping row ↔ event. */
+export interface CalendarLink {
+  id: string;
+  workspaceId: string;
+  pageId: string;
+  databaseId: string;
+  propertyId: string;
+  calendarId: string;
+  googleEventId: string;
+  etag: string;
+  lastSyncedAt: ISODate;
+  direction: 'push' | 'two_way';
+}
+
+/** ws_chat_webhooks/{id}: a Google Chat incoming webhook (URL is server-only; see rules). */
+export interface ChatWebhook {
+  id: string;
+  workspaceId: string;
+  name: string;
+  /** Scope: a teamspace or a database. */
+  teamspaceId: string | null;
+  databaseId: string | null;
+  createdAt: ISODate;
+  createdBy: string;
+}
+
+// --- Templates (§8.1) ---------------------------------------------------------
+
+/** Card shown in the template gallery. Definitions live in lib/workspace/shared/templates. */
+export interface TemplateSummary {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  category: 'projects' | 'meetings' | 'docs' | 'content' | 'education' | 'planning';
+}
+

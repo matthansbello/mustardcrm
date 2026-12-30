@@ -6,7 +6,7 @@ import { AuthPanel } from '@/components/auth/AuthPanel';
 
 function LoginForm() {
   const searchParams = useSearchParams();
-  return <AuthPanel mode="login" next={searchParams?.get('next') || '/dashboard'} />;
+  return <AuthPanel mode="login" next={searchParams?.get('next') || '/workspace'} />;
 }
 
 export default function LoginPage() {

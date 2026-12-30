@@ -26,15 +26,18 @@ import { InboxConnectModal } from '@/components/auth/InboxConnectModal';
 
 const NAV: { label: string; items: { name: string; href: string; icon: LucideIcon }[] }[] = [
   {
-    label: 'Workspace',
+    // Docs & Workspace is the primary app (see docs/decisions.md, ADR-019): it leads the nav.
+    label: 'Apps',
+    items: [{ name: 'Docs & Workspace', href: '/workspace', icon: NotebookText }],
+  },
+  {
+    label: 'CRM',
     items: [
       { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
       { name: 'Contacts', href: '/contacts', icon: Users },
       { name: 'Companies', href: '/companies', icon: Building2 },
       { name: 'Deals', href: '/deals', icon: SquareKanban },
       { name: 'Sequences', href: '/sequences', icon: Mails },
-      // Mustard Workspace (docs, wikis, project databases) — see docs/crm-integration.md.
-      { name: 'Docs & wiki', href: '/workspace', icon: NotebookText },
     ],
   },
   {

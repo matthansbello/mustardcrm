@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { describeStartupError, nodeVersionInfo, safeErrorSummary } from '@/lib/serverRuntime';
 import { getAppUrl, getGoogleRedirectUri, getZohoRedirectUri } from '@/lib/appUrl';
 import { defaultAccountsServer } from '@/lib/email/providers/zoho';
+import { secretMatches } from '@/lib/security/secret';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,7 +15,8 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET;
   const provided = new URL(request.url).searchParams.get('key') || request.headers.get('x-cron-secret');
-  if (!secret || provided !== secret) {
+  // `?key=` stays for opening this in a browser; prefer the header (URLs end up in logs).
+  if (!secretMatches(provided, secret)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 

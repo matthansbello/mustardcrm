@@ -29,6 +29,7 @@ export const PROPERTY_TYPE_LABEL: Record<PropertyType, string> = {
   last_edited_by: 'Last edited by',
   unique_id: 'ID',
   crm_link: 'CRM record',
+  button: 'Button',
 };
 
 /** Types whose value is computed from page metadata and can't be edited in a cell. */
@@ -40,6 +41,7 @@ export const READONLY_PROPERTY_TYPES = new Set<PropertyType>([
   'unique_id',
   'formula',
   'rollup',
+  'button',
 ]);
 
 export function option(name: string, color: Color): SelectOption {
@@ -86,6 +88,8 @@ export function makeProperty(type: PropertyType, name?: string): PropertyDef {
       return { id, name: label, type, expression: '' };
     case 'crm_link':
       return { id, name: label, type, crmCollection: 'contacts' };
+    case 'button':
+      return { id, name: label, type, label: 'Run', actions: [] };
     default:
       return { id, name: label, type } as PropertyDef;
   }

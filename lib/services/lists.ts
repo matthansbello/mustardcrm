@@ -16,6 +16,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase/client';
 import type { ContactList } from '@/types';
+import { contactScope } from './contactAccess';
 
 /** Firestore allows 500 writes per batch; stay well under it. */
 const BATCH_SIZE = 400;
@@ -78,8 +79,15 @@ export async function renameList(orgId: string, listId: string, name: string): P
 
 /** Delete a list. Its contacts are kept — they're only taken out of the list. */
 export async function deleteList(orgId: string, listId: string): Promise<void> {
-  const members = await getDocs(query(collection(db, contactsPath(orgId)), where('listIds', 'array-contains', listId)));
-  await updateContacts(orgId, members.docs.map((d) => d.id), { listIds: arrayRemove(listId) });
+  // Firestore allows one array-contains per query, so for non-admins this reads your
+  // contacts and picks the list's members locally. Contacts you can't see keep a stale list
+  // id, which nothing displays once the list is gone.
+  const scope = contactScope();
+  const snap = await getDocs(
+    query(collection(db, contactsPath(orgId)), ...(scope.length ? scope : [where('listIds', 'array-contains', listId)]))
+  );
+  const members = snap.docs.filter((d) => ((d.get('listIds') as string[] | undefined) || []).includes(listId));
+  await updateContacts(orgId, members.map((d) => d.id), { listIds: arrayRemove(listId) });
   await deleteDoc(doc(db, listsPath(orgId), listId));
 }
 

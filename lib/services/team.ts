@@ -11,6 +11,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase/client';
 import { User, UserRole, Invite } from '@/types';
+import { crmPost } from './contactAccess';
 
 export async function getTeammates(orgId: string): Promise<User[]> {
   try {
@@ -115,45 +116,15 @@ export async function bulkInviteTeammates(
   return { invited, skipped, errors };
 }
 
+/**
+ * Deactivate a teammate and hand their contacts and deals to `reassignedOwnerId`. Runs on
+ * the server (/api/crm/team/deactivate): contacts are per-person, so a manager can't rewrite
+ * contacts that aren't shared with them, and the server also ends the person's sessions.
+ */
 export async function deactivateTeammate(
-  orgId: string,
+  _orgId: string,
   userId: string,
   reassignedOwnerId: string
 ): Promise<void> {
-  const now = new Date().toISOString();
-
-  const userRef = doc(db, `organizations/${orgId}/users`, userId);
-  await updateDoc(userRef, {
-    status: 'inactive',
-    inboxStatus: 'disconnected',
-    updatedAt: now,
-  });
-
-  const contactsRef = collection(db, `organizations/${orgId}/contacts`);
-  const contactsQuery = query(contactsRef, where('ownerId', '==', userId));
-  const contactsSnap = await getDocs(contactsQuery);
-
-  const dealsRef = collection(db, `organizations/${orgId}/deals`);
-  const dealsQuery = query(dealsRef, where('ownerId', '==', userId));
-  const dealsSnap = await getDocs(dealsQuery);
-
-  // Firestore batches max 500 ops
-  const allUpdates = [
-    ...contactsSnap.docs.map((d) => ({
-      ref: d.ref,
-      data: { ownerId: reassignedOwnerId, updatedAt: now },
-    })),
-    ...dealsSnap.docs.map((d) => ({
-      ref: d.ref,
-      data: { ownerId: reassignedOwnerId, updatedAt: now },
-    })),
-  ];
-
-  for (let i = 0; i < allUpdates.length; i += 400) {
-    const batch = writeBatch(db);
-    allUpdates.slice(i, i + 400).forEach(({ ref, data }) => {
-      batch.update(ref, data);
-    });
-    await batch.commit();
-  }
+  await crmPost('/api/crm/team/deactivate', { userId, reassignTo: reassignedOwnerId });
 }

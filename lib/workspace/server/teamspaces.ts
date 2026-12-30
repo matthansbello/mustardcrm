@@ -26,7 +26,10 @@ async function loadTs(ctx: WsContext, id: string): Promise<Teamspace> {
   return ts;
 }
 
-const isOwner = (ctx: WsContext, ts: Teamspace) => isWorkspaceAdmin(ctx.member?.role) || (ts.ownerIds || [ts.createdBy]).includes(ctx.uid);
+// The General teamspace is created by whoever opens the workspace first, so its creator is
+// not an owner by default: only workspace admins (and explicitly named owners) manage it.
+const isOwner = (ctx: WsContext, ts: Teamspace) =>
+  isWorkspaceAdmin(ctx.member?.role) || (ts.ownerIds ?? (isGeneral(ts) ? [] : [ts.createdBy])).includes(ctx.uid);
 
 function assertOwner(ctx: WsContext, ts: Teamspace) {
   if (!isOwner(ctx, ts)) throw new HttpError(403, 'Only teamspace owners and workspace admins can do that.', 'forbidden');
@@ -82,13 +85,18 @@ export async function createTeamspace(ctx: WsContext, input: TeamspaceCreateInpu
   return { ...ts, memberIds };
 }
 
-/** Re-apply the teamspace's default role to its top-level pages (and their subtrees). */
+/**
+ * Re-apply the teamspace's default role to its top-level pages (and their subtrees). Only
+ * pages that still share with the teamspace are changed: a page whose owner removed the
+ * teamspace from its sharing stays restricted.
+ */
 async function applyDefaultRole(ctx: WsContext, ts: Teamspace) {
   const token = teamspaceToken(ts.id);
   const roots = await ctx.db.collection(COLLECTIONS.pages).where('parentId', '==', ts.id).get();
   for (const doc of roots.docs) {
     const page = doc.data() as Page;
     if (page.parentType !== 'teamspace' || page.deletedAt) continue;
+    if (!page.explicitPermissions.some((p) => p.principal === token)) continue;
     const perms: Permission[] = page.explicitPermissions.filter((p) => p.principal !== token);
     perms.push({ principal: token, role: ts.defaultPageRole });
     await writePermissions(ctx, page, perms, false);

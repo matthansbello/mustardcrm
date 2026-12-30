@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { ArrowLeft, Boxes, ChevronDown, Home, Inbox, Keyboard, Lock, Plus, Search, Settings, Table2, Trash2, X } from 'lucide-react';
+import { ArrowUpRight, Boxes, Contact, ChevronDown, Home, Inbox, Keyboard, Lock, Plus, Search, Settings, Table2, Trash2, X } from 'lucide-react';
 import { useUnreadCount } from '@/lib/workspace/client/collabHooks';
 import { LogoMark } from '@/components/brand/Logo';
 import { Avatar } from '@/components/ui/Avatar';
@@ -163,6 +163,17 @@ export function WorkspaceSidebar({ open, onClose, onQuickFind, onShortcuts }: Pr
       <div className="space-y-0.5 border-t border-line px-3 py-2">
         {member?.role !== 'guest' && <NavLink href={`/w/${wsId}/teamspaces`} icon={Boxes} label="Teamspaces" />}
         <NavLink href={`/w/${wsId}/trash`} icon={Trash2} label="Trash" />
+        {member?.role !== 'guest' && (
+          <Link
+            href="/dashboard"
+            onClick={onClose}
+            className="flex h-9 w-full items-center gap-2.5 rounded-md px-2 text-sm text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg lg:h-8"
+          >
+            <Contact className="h-4 w-4" strokeWidth={1.75} />
+            Mustard CRM
+            <ArrowUpRight className="ml-auto h-3.5 w-3.5 text-fg-subtle" />
+          </Link>
+        )}
         <button
           type="button"
           onClick={onShortcuts}
@@ -204,9 +215,11 @@ function WorkspaceSwitcher({ name }: { name: string }) {
           </div>
         </div>
         <div className="my-1 h-px bg-line" />
-        <Link href="/dashboard" onClick={pop.close} className="block">
-          <MenuItem icon={ArrowLeft}>Back to Mustard CRM</MenuItem>
-        </Link>
+        {member?.role !== 'guest' && (
+          <Link href="/dashboard" onClick={pop.close} className="block">
+            <MenuItem icon={Contact}>Open Mustard CRM</MenuItem>
+          </Link>
+        )}
       </Popover>
     </>
   );

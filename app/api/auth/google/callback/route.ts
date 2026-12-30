@@ -3,6 +3,7 @@ import { google } from 'googleapis';
 import { adminDb } from '@/lib/firebase/admin';
 import { encryptToken, verifyOAuthState } from '@/lib/crypto';
 import { getAppUrl, getGoogleRedirectUri } from '@/lib/appUrl';
+import { oauthNonceMatches } from '@/lib/auth/oauthNonce';
 
 function getOAuthClient(request: Request) {
   const clientId = process.env.GOOGLE_CLIENT_ID;
@@ -43,6 +44,10 @@ export async function GET(request: Request) {
   }
   if (state.provider && state.provider !== 'gmail') {
     return NextResponse.redirect(`${appUrl}/settings?gmail=error&reason=invalid_state`);
+  }
+  // The browser finishing the flow must be the one that started it (see lib/auth/oauthNonce.ts).
+  if (!oauthNonceMatches(request, state.nonce)) {
+    return NextResponse.redirect(`${appUrl}/settings?gmail=error&reason=session_mismatch`);
   }
   const userId = state.userId || '';
   const orgId = state.orgId || '';

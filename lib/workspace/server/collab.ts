@@ -50,32 +50,49 @@ export interface PublicPage {
 }
 
 /**
+ * May this descendant of a published page be shown publicly? Only pages that still inherit
+ * the published page's access (so their audience is at least the publisher's): a page whose
+ * owner restricted it, a database row, a database page, or anything trashed or archived is
+ * not part of the published tree, and neither is anything below one.
+ */
+export function publiclyReachable(p: Pick<Page, 'inheritPermissions' | 'deletedAt' | 'archivedAt' | 'databaseId' | 'isDatabaseContainer'>): boolean {
+  return p.inheritPermissions !== false && !p.deletedAt && !p.archivedAt && !p.databaseId && !p.isDatabaseContainer;
+}
+
+/**
  * Resolve a public token (and optionally a sub-page of the published page). Only the
- * published page and its non-trashed, non-row descendants are ever returned.
+ * published page and descendants reachable through publiclyReachable() pages are returned.
  */
 export async function loadPublicPage(db: WsContext['db'], token: string, subPageId?: string | null): Promise<{ page: Page; meta: PublicPage }> {
+  const notPublished = () => new HttpError(404, 'This page isn’t published.', 'not_found');
   if (!/^[A-Za-z0-9]{16,64}$/.test(token)) throw new HttpError(404, 'This link doesn’t exist.', 'not_found');
+  if (subPageId && !/^[A-Za-z0-9_-]{1,128}$/.test(subPageId)) throw notPublished();
   const snap = await db.collection(COLLECTIONS.pages).where('publicShare.token', '==', token).limit(1).get();
   const root = snap.docs[0]?.data() as Page | undefined;
-  if (!root || !root.publicShare?.enabled || root.deletedAt) throw new HttpError(404, 'This page isn’t published.', 'not_found');
+  if (!root || !root.publicShare?.enabled || root.deletedAt || root.databaseId) throw notPublished();
 
   let page = root;
+  let pathDocs: Page[] = [];
   if (subPageId && subPageId !== root.id) {
     const sub = (await db.collection(COLLECTIONS.pages).doc(subPageId).get()).data() as Page | undefined;
-    if (!sub || sub.deletedAt || sub.databaseId || !sub.ancestorIds.includes(root.id)) throw new HttpError(404, 'This page isn’t published.', 'not_found');
+    if (!sub || sub.workspaceId !== root.workspaceId || !sub.ancestorIds?.includes(root.id)) throw notPublished();
+    // Every page between the published root and this one (and this one) must be reachable.
+    const between = sub.ancestorIds.slice(sub.ancestorIds.indexOf(root.id) + 1);
+    const docs = between.length ? await db.getAll(...between.map((id) => db.collection(COLLECTIONS.pages).doc(id))) : [];
+    const chain = docs.map((d) => d.data() as Page | undefined);
+    if (chain.some((p) => !p || !publiclyReachable(p)) || !publiclyReachable(sub)) throw notPublished();
     page = sub;
+    pathDocs = [root, ...(chain as Page[])];
   }
 
   const childSnap = await db.collection(COLLECTIONS.pages).where('parentId', '==', page.id).limit(200).get();
   const children = childSnap.docs
     .map((d) => d.data() as Page)
-    .filter((c) => c.parentType === 'page' && !c.deletedAt && !c.archivedAt && !c.databaseId)
+    .filter((c) => c.parentType === 'page' && c.workspaceId === root.workspaceId && publiclyReachable(c))
     .sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0))
     .map((c) => ({ id: c.id, title: c.title, icon: c.icon ?? null }));
 
-  const pathIds = page.id === root.id ? [] : page.ancestorIds.slice(page.ancestorIds.indexOf(root.id));
-  const pathDocs = pathIds.length ? await db.getAll(...pathIds.map((id) => db.collection(COLLECTIONS.pages).doc(id))) : [];
-  const path = pathDocs.map((d) => ({ id: d.id, title: (d.data() as Page | undefined)?.title || 'Untitled' }));
+  const path = pathDocs.map((d) => ({ id: d.id, title: d.title || 'Untitled' }));
 
   return {
     page,

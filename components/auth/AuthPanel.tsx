@@ -62,7 +62,9 @@ export function AuthPanel({ mode, next }: AuthPanelProps) {
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmLinkEmail, setConfirmLinkEmail] = useState(false);
 
-  const target = next.startsWith('/') && !next.startsWith('//') ? next : '/dashboard';
+  // Same-site paths only. Browsers treat `/\\evil.com` like `//evil.com`, so backslashes and
+  // control characters are refused too (open redirect after sign-in).
+  const target = /^\/(?![\/\\])/.test(next) && !/[\\\u0000-\u001f]/.test(next) ? next : '/workspace';
 
   useEffect(() => {
     if (!isLoading && isAuthenticated) {
@@ -156,11 +158,11 @@ export function AuthPanel({ mode, next }: AuthPanelProps) {
           <LogoMark size={40} />
         </div>
         <h1 className="text-2xl font-semibold text-fg">
-          {mode === 'signup' ? 'Create your Mustard account' : 'Welcome back to Mustard'}
+          {mode === 'signup' ? 'Accept your invitation' : 'Welcome back to Mustard'}
         </h1>
         <p className="text-sm text-fg-muted">
           {mode === 'signup'
-            ? 'Join your team’s shared workspace with any sign-in method'
+            ? 'Mustard is invite-only. Use the email address your invitation was sent to.'
             : 'Sign in with any account you use for Mustard'}
         </p>
       </div>
@@ -307,10 +309,11 @@ export function AuthPanel({ mode, next }: AuthPanelProps) {
           </>
         ) : (
           <>
-            Don&apos;t have an account?{' '}
+            Invited to Mustard?{' '}
             <Link href="/signup" className="font-medium text-accent-fg hover:underline">
-              Sign up
+              Accept your invitation
             </Link>
+            <span className="mt-1 block text-xs text-fg-subtle">Mustard is invite-only. Ask an admin or manager for an invitation.</span>
           </>
         )}
       </p>

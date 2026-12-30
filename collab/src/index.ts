@@ -22,7 +22,7 @@ import * as Y from 'yjs';
 import { afterContentSaved } from '../../lib/workspace/core/afterSave';
 import { coreEnvFromProcess } from '../../lib/workspace/core/records';
 import { mergeIntoSnapshot, readSnapshot } from '../../lib/workspace/core/snapshot';
-import { COLLECTIONS } from '../../lib/workspace/shared/config';
+import { COLLECTIONS, MAX_CONTENT_UPDATE_BYTES } from '../../lib/workspace/shared/config';
 import { canEdit, canView, principalsFor } from '../../lib/workspace/shared/permissions';
 import type { Page, Principal, WorkspaceMember } from '../../lib/workspace/shared/types';
 
@@ -30,6 +30,8 @@ interface Ctx {
   uid: string;
   workspaceId: string;
   principals: Principal[];
+  /** When the Firebase ID token used to connect expires (ms since epoch). */
+  expiresAt: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -104,6 +106,8 @@ const server = new Server<Ctx>({
   debounce: 2_000,
   maxDebounce: 10_000,
   quiet: true,
+  // Bound what one socket (even before it authenticates) can make the server buffer.
+  websocketOptions: { maxPayload: MAX_CONTENT_UPDATE_BYTES },
 
   async onRequest({ request, response }) {
     if (request.url === '/health' || request.url === '/') {
@@ -117,8 +121,11 @@ const server = new Server<Ctx>({
   async onAuthenticate({ token, documentName, connectionConfig }) {
     if (!PAGE_ID.test(documentName)) throw new Error('Bad document name');
     let uid: string;
+    let expiresAt: number;
     try {
-      uid = (await getAuth().verifyIdToken(token, true)).uid;
+      const decoded = await getAuth().verifyIdToken(token, true);
+      uid = decoded.uid;
+      expiresAt = decoded.exp * 1000;
     } catch {
       throw new Error('Unauthenticated');
     }
@@ -130,7 +137,7 @@ const server = new Server<Ctx>({
     const principals = member.principals || principalsFor(uid, page.workspaceId, member.role, member.teamspaceIds || []);
     if (!canView(page, principals)) throw new Error('Forbidden');
     connectionConfig.readOnly = !writable(page, principals);
-    return { uid, workspaceId: page.workspaceId, principals } satisfies Ctx;
+    return { uid, workspaceId: page.workspaceId, principals, expiresAt } satisfies Ctx;
   },
 
   async onLoadDocument({ documentName, document }) {
@@ -168,6 +175,51 @@ const server = new Server<Ctx>({
     await afterContentSaved(env, bucket, { page, uid, doc, state });
   },
 });
+
+// ---------------------------------------------------------------------------
+// Membership sweep
+// ---------------------------------------------------------------------------
+
+/**
+ * Page watchers catch sharing changes on the page itself. Membership changes (suspended,
+ * removed from a teamspace, CRM deactivation) live on the member doc, so once a minute every
+ * open connection's member doc is re-read: principals are refreshed and access re-applied.
+ * Connections whose ID token has expired are closed; the client reconnects with a fresh
+ * token, which onAuthenticate verifies (and checks for revocation) again.
+ */
+const SWEEP_MS = 60_000;
+
+async function sweep() {
+  const members = new Map<string, (WorkspaceMember & { principals?: Principal[] }) | null>();
+  for (const [name, document] of server.hocuspocus.documents) {
+    const connections = document.getConnections() as Connection<Ctx>[];
+    if (!connections.length) continue;
+    for (const connection of connections) {
+      const ctx = connection.context;
+      if (Date.now() >= ctx.expiresAt) {
+        connection.close({ code: 4401, reason: 'Session expired' });
+        continue;
+      }
+      const key = `${ctx.workspaceId}_${ctx.uid}`;
+      if (!members.has(key)) {
+        const snap = await db.collection(COLLECTIONS.members).doc(key).get();
+        members.set(key, snap.exists ? (snap.data() as WorkspaceMember & { principals?: Principal[] }) : null);
+      }
+      const member = members.get(key);
+      if (!member || member.status !== 'active') {
+        log('info', 'closing collab connection: membership ended', { pageId: name, uid: ctx.uid });
+        connection.close({ code: 4403, reason: 'Access revoked' });
+        continue;
+      }
+      ctx.principals = member.principals || principalsFor(ctx.uid, ctx.workspaceId, member.role, member.teamspaceIds || []);
+    }
+    applyAccess(document, await loadPage(name));
+  }
+}
+
+setInterval(() => {
+  sweep().catch((err) => log('error', 'membership sweep failed', { error: String(err) }));
+}, SWEEP_MS).unref();
 
 server
   .listen()

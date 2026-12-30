@@ -1,16 +1,16 @@
 import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
+import { resolveTrackedSend } from '@/lib/email/trackingEvent';
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const eventId = searchParams.get('eventId');
-  const orgId = searchParams.get('orgId');
-  const sequenceId = searchParams.get('sequenceId') || '';
-  const contactId = searchParams.get('contactId') || '';
 
-  if (eventId && orgId) {
-    try {
+  try {
+    // Only opens of real sends are logged; ids come from the stored "sent" event.
+    const send = await resolveTrackedSend(searchParams, 'open');
+    if (send) {
+      const { orgId, eventId, sequenceId: resolvedSequenceId, contactId: resolvedContactId } = send;
       const openId = `open_${eventId}`;
       const openRef = adminDb
         .collection('organizations')
@@ -20,20 +20,6 @@ export async function GET(request: Request) {
       const existing = await openRef.get();
 
       if (!existing.exists) {
-        let resolvedSequenceId = sequenceId;
-        let resolvedContactId = contactId;
-
-        if (!resolvedSequenceId || !resolvedContactId) {
-          const parent = await adminDb
-            .collection('organizations')
-            .doc(orgId)
-            .collection('emailEvents')
-            .doc(eventId)
-            .get();
-          resolvedSequenceId = resolvedSequenceId || parent.data()?.sequenceId || '';
-          resolvedContactId = resolvedContactId || parent.data()?.contactId || '';
-        }
-
         await openRef.set({
           id: openId,
           orgId,
@@ -78,9 +64,9 @@ export async function GET(request: Request) {
             });
         }
       }
-    } catch (error) {
-      console.warn('Error logging open tracking pixel:', error);
     }
+  } catch (error) {
+    console.warn('Error logging open tracking pixel:', error);
   }
 
   const transparentGif = Buffer.from(

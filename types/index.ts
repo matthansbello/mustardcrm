@@ -86,6 +86,11 @@ export interface Contact {
   /** Ids of the contact lists (see ContactList) this contact belongs to. */
   listIds?: string[];
   ownerId: string;
+  /**
+   * Who can see this contact: its owner plus everyone it's shared with (ADR-021). Admins see
+   * every contact. Always includes `ownerId`.
+   */
+  visibleTo?: string[];
   lifecycleStage: ContactLifecycleStage;
   customFields: Record<string, string | number | boolean | null>;
   createdAt: string;

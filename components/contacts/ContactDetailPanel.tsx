@@ -9,6 +9,7 @@ import { Modal } from '@/components/ui/Modal';
 import { Avatar } from '@/components/ui/Avatar';
 import { StageBadge } from '@/components/ui/StageBadge';
 import { ActivityTimeline } from '@/components/crm/ActivityTimeline';
+import { ContactAccess } from './ContactAccess';
 
 interface ContactDetailPanelProps {
   contact: Contact | null;
@@ -182,6 +183,8 @@ export function ContactDetailPanel({ contact, activity, lists, onClose, onAddToL
           </dl>
         </section>
       )}
+
+      <ContactAccess contact={contact} />
 
       <section className="mt-6">
         <h3 className="mb-3 text-xs font-medium uppercase tracking-wider text-fg-subtle font-sans">Activity</h3>

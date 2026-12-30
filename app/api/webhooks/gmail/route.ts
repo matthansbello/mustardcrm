@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
+import { secretMatches } from '@/lib/security/secret';
 
 /**
  * Accepts either:
@@ -8,6 +9,13 @@ import { FieldValue } from 'firebase-admin/firestore';
  * 2. Google Pub/Sub push envelope: { message: { data: base64 } }
  */
 export async function POST(request: Request) {
+  // This route changes enrollments, deals and contacts, so callers must prove who they are.
+  // Gmail push is handled by the Pub/Sub-triggered Cloud Function, not here; anything that
+  // still posts here must send the CRON_SECRET in `x-webhook-secret` (or `x-cron-secret`).
+  const provided = request.headers.get('x-webhook-secret') || request.headers.get('x-cron-secret');
+  if (!secretMatches(provided, process.env.CRON_SECRET)) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
   try {
     const body = await request.json();
 

@@ -1,5 +1,6 @@
 import { afterContentSaved } from '@/lib/workspace/core/afterSave';
 import { coreEnvFromProcess } from '@/lib/workspace/core/records';
+import { MAX_CONTENT_UPDATE_BYTES } from '@/lib/workspace/shared/config';
 import { getWsContext, handle, HttpError } from '@/lib/workspace/server/context';
 import { loadSnapshot, mergeUpdate, wsBucket } from '@/lib/workspace/server/content';
 import { assertCanEdit, assertCanView, loadPage } from '@/lib/workspace/server/pages';
@@ -33,7 +34,11 @@ export async function PUT(request: Request, { params }: Params) {
     if (page.archivedAt) throw new HttpError(409, 'This page is archived.', 'archived');
     if (page.locked) throw new HttpError(423, 'This page is locked.', 'locked');
 
+    // Refuse oversized bodies before buffering them (and again after, for chunked bodies).
+    const declared = Number(request.headers.get('content-length') || 0);
+    if (declared > MAX_CONTENT_UPDATE_BYTES) throw new HttpError(413, 'This change is too large to save in one go.', 'too_large');
     const update = new Uint8Array(await request.arrayBuffer());
+    if (update.byteLength > MAX_CONTENT_UPDATE_BYTES) throw new HttpError(413, 'This change is too large to save in one go.', 'too_large');
     const { doc, state, changed } = await mergeUpdate(ctx, pageId, update);
     if (changed) await afterContentSaved(coreEnvFromProcess(ctx.db), wsBucket(ctx), { page, uid: ctx.uid, doc, state });
     return new Response(Buffer.from(state), { headers: { ...BINARY, 'X-Ws-Changed': changed ? '1' : '0' } });

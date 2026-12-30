@@ -19,7 +19,9 @@ Mustard combines contact/pipeline CRM with multi-step cold email sequences sent 
 ## Features
 
 - Sign in with Google, Microsoft, Apple, GitHub, email + password, or a passwordless email link
-- One shared workspace: every user sees every contact, company, deal, and sequence
+- **Docs & Workspace is the primary app** (`/` opens it); the CRM is one click away
+- **Invite-only:** admins and managers invite people; nobody else can join
+- **Per-person contacts:** each contact is visible to its owner, the teammates it's shared with, and admins. Companies, deals and sequences are team-wide
 - Send from Gmail / Google Workspace **or Zoho Mail** (any user can connect either, whatever they signed in with)
 - Contacts, companies, deals (Kanban with GSAP Flip drag)
 - Contact lists and tags: select contacts to add them to lists or tag them in bulk, filter by list or tag, manage lists (`organizations/{orgId}/lists`, membership in each contact's `listIds`)
@@ -54,7 +56,7 @@ Fill in Firebase client/admin credentials, Google OAuth client, and:
 | `CRON_SECRET` | Protects `/api/cron/sequence-tick` |
 | `GOOGLE_REDIRECT_URI` | Default: `http://localhost:3000/api/auth/google/callback` |
 | `FIREBASE_SERVICE_ACCOUNT` | Optional: whole service-account JSON in one value (instead of `FIREBASE_CLIENT_EMAIL` + `FIREBASE_PRIVATE_KEY`). Verify with `npm run check:firebase` |
-| `MUSTARD_ADMIN_EMAILS` | Comma-separated emails that are always admins; everyone else joins as a rep |
+| `MUSTARD_ADMIN_EMAILS` | Comma-separated emails that can always join, as admins. Everyone else needs an invitation, which sets their role |
 | `NEXT_PUBLIC_AUTH_METHODS` | Which sign-in buttons to show (`google,microsoft,apple,github,password,emaillink`) |
 
 Generate secrets:
@@ -114,9 +116,9 @@ Remove it once `jwks-rsa`/firebase-admin stop depending on an ESM-only `jose`.
 
 ## Mustard Workspace (docs, wikis and project databases)
 
-A workspace for MustardHQ that works like Notion: nested pages, a block editor, and databases with table, board and list views. It shares this app, its sign-in and its Firebase project with the CRM. The spec is `notionprd.md`; what's built is in `docs/phase-1-report.md`.
+A workspace for MustardHQ that works like Notion: nested pages, a block editor, and databases with table, board and list views. It shares this app, its sign-in and its Firebase project with the CRM. The spec is `notionprd.md`; what's built is in `docs/phase-1-report.md` and `docs/phase-2-report.md`.
 
-- **Open it:** **Docs & wiki** in the CRM sidebar, or `/workspace`, which redirects to `/w/{workspaceId}`.
+- **Open it:** `/` and sign-in land here. It's also **Docs & Workspace** at the top of the CRM sidebar, or `/workspace`, which redirects to `/w/{workspaceId}`.
 - **Members:** everyone on the CRM team. CRM admins are workspace admins. Manage people in **Team** (see `docs/crm-integration.md`).
 - **Code:**
   - `app/(workspace)` holds the routes; `app/api/ws/*` holds the server routes (Admin SDK);
@@ -128,8 +130,9 @@ A workspace for MustardHQ that works like Notion: nested pages, a block editor, 
   - page content is Yjs in Storage (`ydocs/{pageId}/snapshot.bin`);
   - uploads go to `uploads/{workspaceId}/{pageId}/`.
 - **Rules and indexes** for the workspace are added after the CRM's in `firestore.rules`, `storage.rules` and `firestore.indexes.json`. Never edit the CRM blocks from workspace work.
-- **Functions:** a separate codebase. `firebase deploy --only functions:workspace` deploys the workspace functions without touching the CRM's.
-- **Tests:** `npm test` runs the query engine tests. `npm run test:rules` runs the rules tests and needs JDK 21 for the Firebase emulators.
+- **Collaboration (Phase 2):** comments, inbox, presence, version history, publish to web, teamspaces. Live co-editing and cursors need the optional collab server in `collab/` (`docs/runbooks/collab-server.md`); without it pages save through the API.
+- **Functions:** a separate codebase, bundled with esbuild so it shares `lib/workspace/core`. `firebase deploy --only functions:workspace` deploys the workspace functions without touching the CRM's.
+- **Tests:** `npm test` runs the query engine, formula engine and property-diff tests. `npm run test:rules` runs the rules tests and needs JDK 21 for the Firebase emulators.
 - **Decisions and open questions:** `docs/decisions.md`, `docs/open-questions.md`.
 
 ## Scripts
@@ -144,18 +147,19 @@ A workspace for MustardHQ that works like Notion: nested pages, a block editor, 
 | `npm run functions:deploy` | Deploy Functions only |
 | `npm run firebase:deploy` | Deploy Firestore, Storage, Functions |
 | `npm run emulators` | Start Firebase emulators |
-| `npm test` | Workspace unit tests (shared query engine, Vitest) |
+| `npm test` | Workspace unit tests (query engine, formula engine, Vitest) |
 | `npm run test:rules` | Firestore + Storage rules tests in the emulators (needs JDK 21) |
 
 ## Project structure
 
 ```
-app/                 # Next.js App Router (auth, dashboard, API) — `/` redirects to /dashboard
+app/                 # Next.js App Router (auth, dashboard, API) — `/` redirects to /workspace
 scripts/             # One-off maintenance scripts (shared-workspace migration)
 components/          # UI (CRM, sequences, team, layout, analytics)
 lib/                 # Firebase, services, email, GSAP hooks, crypto
 functions/           # Cloud Functions (tick, import, track, Gmail push)
-functions-workspace/ # Mustard Workspace Cloud Functions (codebase "workspace": trash purge)
+functions-workspace/ # Mustard Workspace Cloud Functions (codebase "workspace": purge, digest, version thinning, page-change trigger)
+collab/              # Mustard Workspace live-collaboration server (Hocuspocus, Cloud Run; optional)
 docs/                # Mustard Workspace decisions, CRM integration, open questions, phase reports
 tests/rules/         # Rules tests (@firebase/rules-unit-testing, own package.json)
 types/               # Shared Firestore domain types
@@ -173,7 +177,9 @@ storage.rules        # Storage rules
 | `POST /api/mailbox/disconnect` | Disconnect (and revoke) the caller's sending inbox |
 | `GET /api/auth/google/callback` | OAuth code exchange |
 | `POST /api/auth/session` | Firebase session cookie |
-| `POST /api/auth/sync` | Create/refresh the user's profile in the shared workspace (sets role + claims server-side) |
+| `POST /api/auth/sync` | Create/refresh the user's profile (invite-only: refuses anyone without an invitation; sets role + claims server-side) |
+| `POST /api/crm/contacts/lookup` | Which emails are already contacts (anyone's); ids only for contacts you can see |
+| `POST /api/crm/team/deactivate` | Deactivate a teammate, reassign their contacts and deals, end their sessions (admins and managers) |
 | `GET /api/track/open` | Open tracking pixel |
 | `GET /api/track/click` | Click redirect tracker |
 | `POST /api/cron/sequence-tick` | Dev/prod send cron (`x-cron-secret`) |

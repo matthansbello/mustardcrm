@@ -53,18 +53,22 @@ export default function TeamPage() {
     <div ref={containerRef} className="space-y-6">
       <PageHeader
         title="Team"
-        description="Everyone in the workspace sees the same contacts, companies and deals."
+        description="Mustard is invite-only: admins and managers invite people. Contacts are visible to their owner, the people they’re shared with, and admins."
         actions={
-          <>
-            <button onClick={() => setIsBulkOpen(true)} className="btn btn-secondary">
-              <Upload className="h-4 w-4" />
-              Bulk invite
-            </button>
-            <button onClick={() => setIsInviteOpen(true)} className="btn btn-primary">
-              <UserPlus className="h-4 w-4" />
-              Invite teammate
-            </button>
-          </>
+          // Invitations are the only way in, so only admins and managers send them
+          // (the Firestore rules enforce the same).
+          canManage ? (
+            <>
+              <button onClick={() => setIsBulkOpen(true)} className="btn btn-secondary">
+                <Upload className="h-4 w-4" />
+                Bulk invite
+              </button>
+              <button onClick={() => setIsInviteOpen(true)} className="btn btn-primary">
+                <UserPlus className="h-4 w-4" />
+                Invite teammate
+              </button>
+            </>
+          ) : undefined
         }
       />
 

@@ -77,6 +77,7 @@ async function loadTeamspace(ctx: WsContext, teamspaceId: string): Promise<Teams
   const snap = await ctx.db.collection(COLLECTIONS.teamspaces).doc(teamspaceId).get();
   const ts = snap.data() as Teamspace | undefined;
   if (!ts || ts.workspaceId !== ctx.workspaceId) throw new HttpError(404, 'Teamspace not found.', 'not_found');
+  if (ts.archivedAt) throw new HttpError(409, `${ts.name} is archived.`, 'archived');
   if (ctx.member?.role === 'guest') throw new HttpError(403, 'Guests cannot add pages to teamspaces.', 'forbidden');
   if (!ctx.principals.includes(teamspaceToken(ts.id)) && !isWorkspaceAdmin(ctx.member?.role)) {
     throw new HttpError(403, `Join ${ts.name} to add pages to it.`, 'forbidden');
@@ -159,6 +160,8 @@ async function resolvePlacement(ctx: WsContext, parent: ParentRef): Promise<Plac
       const host = await loadPage(ctx, parent.id);
       assertCanEdit(ctx, host);
       if (host.deletedAt) throw new HttpError(409, 'That page is in the trash.', 'trashed');
+      if (host.archivedAt) throw new HttpError(409, 'That page is archived.', 'archived');
+      if (host.locked) throw new HttpError(423, 'That page is locked.', 'locked');
       return {
         teamspaceId: host.teamspaceId,
         parentType: 'page',
@@ -176,6 +179,7 @@ async function resolvePlacement(ctx: WsContext, parent: ParentRef): Promise<Plac
       const container = await loadPage(ctx, database.containerPageId);
       assertCanEdit(ctx, container);
       if (container.deletedAt) throw new HttpError(409, 'That database is in the trash.', 'trashed');
+      if (container.archivedAt) throw new HttpError(409, 'That database is archived.', 'archived');
       return {
         teamspaceId: container.teamspaceId,
         parentType: 'database',
@@ -496,6 +500,12 @@ export async function movePage(ctx: WsContext, pageId: string, parent: ParentRef
     throw new HttpError(400, 'A page can’t be moved inside one of its own sub-pages.', 'bad_request');
   }
 
+  // Reordering under the same parent only needs edit access. Moving somewhere else changes
+  // who can see the page (and makes the mover a full-access owner at a section root), so it
+  // needs full access, like changing sharing does.
+  const sameParent = placement.parentType === page.parentType && placement.parentId === page.parentId;
+  if (!sameParent) assertFullAccess(ctx, page);
+
   const wasRoot = page.parentType === 'workspace' || page.parentType === 'teamspace';
   const toRoot = placement.rootPermissions !== null;
 
@@ -503,7 +513,10 @@ export async function movePage(ctx: WsContext, pageId: string, parent: ParentRef
   // changes section those defaults must not travel with it (e.g. a teamspace page moved
   // into Private must stop being visible to the whole workspace).
   let explicit = page.explicitPermissions || [];
-  if (wasRoot) explicit = explicit.filter((p) => p.principal !== memberToken(ctx.workspaceId));
+  if (wasRoot && !sameParent) {
+    const sectionTokens = new Set([memberToken(ctx.workspaceId), ...(page.teamspaceId ? [teamspaceToken(page.teamspaceId)] : [])]);
+    explicit = explicit.filter((p) => !sectionTokens.has(p.principal));
+  }
   if (toRoot) {
     const merged = new Map(explicit.map((p) => [p.principal, p] as const));
     for (const p of placement.rootPermissions!) merged.set(p.principal, p);
@@ -547,6 +560,7 @@ export async function setPermissions(
 ): Promise<Page> {
   const page = await loadPage(ctx, pageId);
   assertFullAccess(ctx, page);
+  if (page.deletedAt) throw new HttpError(409, 'Restore the page before changing who can see it.', 'trashed');
   return writePermissions(ctx, page, explicitPermissions, inheritPermissions);
 }
 
@@ -649,6 +663,8 @@ export async function restorePage(ctx: WsContext, pageId: string): Promise<Page>
 export async function setArchived(ctx: WsContext, pageId: string, archived: boolean): Promise<void> {
   const page = await loadPage(ctx, pageId);
   assertCanEdit(ctx, page);
+  if (page.deletedAt) throw new HttpError(409, 'This page is in the trash.', 'trashed');
+  if (page.locked) throw new HttpError(423, 'This page is locked.', 'locked');
   const now = nowIso();
   await pagesCol(ctx.db).doc(pageId).update({ archivedAt: archived ? now : null, updatedAt: now, updatedBy: ctx.uid });
 }

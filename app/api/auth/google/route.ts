@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { google } from 'googleapis';
 import { adminAuth } from '@/lib/firebase/admin';
 import { signOAuthState } from '@/lib/crypto';
+import { newOAuthNonce, setOAuthNonceCookie } from '@/lib/auth/oauthNonce';
 import { SHARED_ORG_ID } from '@/lib/auth/domains';
 import { getGoogleRedirectUri, isValidRedirectUri } from '@/lib/appUrl';
 
@@ -53,7 +54,8 @@ export async function GET(request: Request) {
     'https://www.googleapis.com/auth/gmail.readonly',
   ];
 
-  const state = signOAuthState({ userId, orgId: SHARED_ORG_ID, returnTo, provider: 'gmail' });
+  const nonce = newOAuthNonce();
+  const state = signOAuthState({ userId, orgId: SHARED_ORG_ID, returnTo, provider: 'gmail', nonce });
 
   const authUrl = oauth2Client.generateAuthUrl({
     access_type: 'offline',
@@ -64,5 +66,7 @@ export async function GET(request: Request) {
     // Do not pass `hd` — personal gmail.com accounts must be able to authorize send.
   });
 
-  return NextResponse.json({ url: authUrl });
+  const response = NextResponse.json({ url: authUrl });
+  setOAuthNonceCookie(response, nonce);
+  return response;
 }

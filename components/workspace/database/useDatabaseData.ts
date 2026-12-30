@@ -12,8 +12,10 @@ export interface DatabaseData {
   container: Page | null;
   views: DatabaseView[];
   rows: RowRecord[];
-  /** Row id → full page, for the peek and for ordering writes. */
+  /** Row id → full page, for the peek and for ordering writes (rows only, not templates). */
   pagesById: Map<string, Page>;
+  /** Row templates of this database (Phase 3), in sort order. */
+  templates: Page[];
   ctx: QueryContext;
   editable: boolean;
   loading: boolean;
@@ -56,8 +58,10 @@ export function useDatabaseData(databaseId: string): DatabaseData {
     [uid, timezone, members]
   );
 
-  const pagesById = useMemo(() => new Map((rows.data || []).map((p) => [p.id, p] as const)), [rows.data]);
-  const records = useMemo(() => (rows.data || []).map(toRowRecord), [rows.data]);
+  const rowPages = useMemo(() => (rows.data || []).filter((p) => !p.isTemplate), [rows.data]);
+  const templates = useMemo(() => (rows.data || []).filter((p) => p.isTemplate).sort((a, b) => (a.sortKey < b.sortKey ? -1 : 1)), [rows.data]);
+  const pagesById = useMemo(() => new Map(rowPages.map((p) => [p.id, p] as const)), [rowPages]);
+  const records = useMemo(() => rowPages.map(toRowRecord), [rowPages]);
 
   return {
     database: db.data,
@@ -65,6 +69,7 @@ export function useDatabaseData(databaseId: string): DatabaseData {
     views: views.data || [],
     rows: records,
     pagesById,
+    templates,
     ctx,
     editable: !!container.data && canEdit(container.data, principals) && !container.data.deletedAt && !container.data.locked,
     loading: db.loading || (!!db.data && (container.loading || views.loading || (!!token && rows.loading))),

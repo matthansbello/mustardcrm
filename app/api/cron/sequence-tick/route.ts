@@ -4,6 +4,7 @@ import { adminDb } from '@/lib/firebase/admin';
 import { personalize, sendSequenceEmail } from '@/lib/email/sender';
 import { getMailbox } from '@/lib/email/mailbox';
 import { checkZohoReply, ZOHO_REPLY_CHECK_INTERVAL_MS } from '@/lib/email/replies';
+import { secretMatches } from '@/lib/security/secret';
 
 /**
  * HTTP cron for sequence sends when Cloud Functions aren't deployed.
@@ -13,8 +14,7 @@ import { checkZohoReply, ZOHO_REPLY_CHECK_INTERVAL_MS } from '@/lib/email/replie
  * notifications), then due steps are sent from the sender's Gmail or Zoho mailbox.
  */
 export async function POST(request: Request) {
-  const secret = request.headers.get('x-cron-secret');
-  if (!process.env.CRON_SECRET || secret !== process.env.CRON_SECRET) {
+  if (!secretMatches(request.headers.get('x-cron-secret'), process.env.CRON_SECRET)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   // The Cloud Function `onSequenceTick` is the production sender (it enforces sending hours,
@@ -88,15 +88,21 @@ export async function POST(request: Request) {
           const step = sequence.steps?.[stepIndex];
           if (!step) continue;
 
-          const [contactSnap, senderSnap] = await Promise.all([
+          const [contactSnap, senderSnap]: FirebaseFirestore.DocumentSnapshot[] = await Promise.all([
             org.collection('contacts').doc(enrollment.contactId).get(),
             org.collection('users').doc(senderUserId).get(),
           ]);
           if (!contactSnap.exists || !senderSnap.exists) continue;
           if (senderSnap.get('inboxStatus') !== 'connected') continue;
 
-          const contact = contactSnap.data()!;
-          const sender = senderSnap.data()!;
+          const contact: FirebaseFirestore.DocumentData = contactSnap.data()!;
+          const sender: FirebaseFirestore.DocumentData = senderSnap.data()!;
+          // Contacts are per-person (ADR-021): a sequence only emails contacts its sender can
+          // see. (Contacts from before per-person visibility have no visibleTo and still send.)
+          if (sender.role !== 'admin' && Array.isArray(contact.visibleTo) && !contact.visibleTo.includes(senderUserId)) {
+            await enrDoc.ref.update({ status: 'error', nextSendDueAt: null, lastError: 'contact_not_shared', updatedAt: new Date().toISOString() });
+            continue;
+          }
           const tokens = {
             firstName: contact.firstName,
             companyName: contact.companyName,

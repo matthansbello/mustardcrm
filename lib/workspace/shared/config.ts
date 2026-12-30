@@ -37,7 +37,26 @@ export const COLLECTIONS = {
   pageViewers: 'ws_page_viewers',
   /** Outgoing email, in the format of the "Trigger Email from Firestore" extension. */
   mail: 'ws_mail',
+  // Phase 3
+  reminders: 'ws_reminders',
+  automations: 'ws_automations',
+  automationRuns: 'ws_automation_runs',
+  integrations: 'ws_integrations',
+  /** Encrypted OAuth refresh tokens, {uid}_google. Server-only. */
+  oauthSecrets: 'ws_secrets_oauth',
+  calendarLinks: 'ws_calendar_links',
+  /** Google Calendar push-notification channels (events.watch). Server-only. */
+  calendarChannels: 'ws_calendar_channels',
+  chatWebhooks: 'ws_chat_webhooks',
+  /** Webhook URLs and other integration secrets, keyed like the public doc. Server-only. */
+  integrationSecrets: 'ws_secrets_integrations',
 } as const;
+
+/** Run log retention for automations (days). */
+export const AUTOMATION_RUN_RETENTION_DAYS = 30;
+
+/** Default reminder time for all-day dates (HH:mm, workspace timezone). */
+export const DEFAULT_REMINDER_TIME = '09:00';
 
 /** Default teamspace every workspace member belongs to (created on bootstrap). */
 export const GENERAL_TEAMSPACE_SUFFIX = 'general';
@@ -46,6 +65,9 @@ export const DEFAULT_TIMEZONE = 'Africa/Lagos';
 
 /** Max upload size for files in pages (bytes). Mirrored in storage.rules. */
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+/** Largest single content update a client may send (REST save or collab message). */
+export const MAX_CONTENT_UPDATE_BYTES = 5 * 1024 * 1024;
 
 /** Pages stay in Trash this long before the purge job deletes them. */
 export const TRASH_RETENTION_DAYS = 30;

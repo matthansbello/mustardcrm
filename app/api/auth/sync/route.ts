@@ -18,9 +18,15 @@ const ADMIN_EMAILS = new Set(
 /**
  * Create or refresh the signed-in user's profile in the shared workspace.
  * Runs server-side so roles can't be chosen by the client.
- * - First user ever (or anyone in MUSTARD_ADMIN_EMAILS) becomes admin.
- * - Pending invites / placeholder docs decide the role for invited users.
- * - Everyone else joins as a rep.
+ *
+ * Joining is invite-only (docs/decisions.md, ADR-020):
+ * - Existing members sign in as before (deactivated members are refused).
+ * - A new person needs a pending invite (or invite placeholder) for their *verified* email;
+ *   it decides their role. Anyone in MUSTARD_ADMIN_EMAILS may join as admin.
+ * - The very first sign-in, before the organization exists, creates it as admin, but only
+ *   for an address in MUSTARD_ADMIN_EMAILS when that list is set.
+ * - Everyone else is refused (403 `invite_required`) and their new, empty Firebase Auth
+ *   account is deleted, so stray sign-ups don't pile up.
  * Auth: Bearer <Firebase ID token>. Works for every Firebase sign-in provider.
  */
 export async function POST(request: Request) {
@@ -41,9 +47,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const decoded = await adminAuth.verifyIdToken(authHeader.slice(7));
+    const decoded = await adminAuth.verifyIdToken(authHeader.slice(7), true);
     const uid = decoded.uid;
     const email = (decoded.email || '').toLowerCase().trim();
+    // Invites, invite placeholders and MUSTARD_ADMIN_EMAILS grant roles by email address, so
+    // they only count for a verified address. Email/password sign-ups aren't verified, and
+    // anyone could otherwise register an invitee's (or an admin's) address and take the role.
+    const verifiedEmail = decoded.email_verified === true ? email : '';
     const body = await request.json().catch(() => ({}));
     const requestedName =
       typeof body.displayName === 'string' ? body.displayName.trim().slice(0, 80) : '';
@@ -59,18 +69,18 @@ export async function POST(request: Request) {
     const result = await adminDb.runTransaction(async (tx) => {
       const [orgSnap, userSnap] = await Promise.all([tx.get(orgRef), tx.get(userRef)]);
 
-      const inviteSnap = email
+      const inviteSnap = verifiedEmail
         ? await tx.get(
             orgRef
               .collection('invites')
-              .where('email', '==', email)
+              .where('email', '==', verifiedEmail)
               .where('status', '==', 'pending')
               .limit(1)
           )
         : null;
       const placeholderSnap =
-        email && !userSnap.exists
-          ? await tx.get(orgRef.collection('users').where('email', '==', email).limit(5))
+        verifiedEmail && !userSnap.exists
+          ? await tx.get(orgRef.collection('users').where('email', '==', verifiedEmail).limit(5))
           : null;
 
       let organization: Organization;
@@ -92,10 +102,19 @@ export async function POST(request: Request) {
         organization = orgSnap.data() as Organization;
       }
 
-      const invite = inviteSnap && !inviteSnap.empty ? (inviteSnap.docs[0].data() as Invite) : null;
+      const inviteDoc = inviteSnap && !inviteSnap.empty ? inviteSnap.docs[0] : null;
+      const invite = inviteDoc ? (inviteDoc.data() as Invite) : null;
+      const isConfiguredAdmin = !!verifiedEmail && ADMIN_EMAILS.has(verifiedEmail);
       const placeholders = (placeholderSnap?.docs || []).filter(
         (d) => d.id !== uid && (d.data() as User).status === 'invited'
       );
+
+      if (!userSnap.exists) {
+        const mayBootstrap = isNewOrg && (ADMIN_EMAILS.size === 0 || isConfiguredAdmin);
+        if (!invite && !placeholders.length && !isConfiguredAdmin && !mayBootstrap) {
+          return { refused: verifiedEmail ? ('invite_required' as const) : ('email_unverified' as const) };
+        }
+      }
 
       let user: User;
       if (userSnap.exists) {
@@ -108,14 +127,16 @@ export async function POST(request: Request) {
           email: email || existing.email,
           displayName: tokenName || existing.displayName || displayName,
           photoURL: photoURL || existing.photoURL,
-          role: ADMIN_EMAILS.has(email) ? 'admin' : invite?.role || existing.role,
+          // Existing members keep their role: role changes go through the Team page. An invite
+          // (which any member can create) must never change an existing member's role.
+          role: isConfiguredAdmin ? 'admin' : existing.role,
           status: 'active',
           updatedAt: now,
         };
         tx.set(userRef, stripUndefined(user), { merge: true });
       } else {
         const placeholderRole = placeholders[0] ? (placeholders[0].data() as User).role : undefined;
-        const role: UserRole = ADMIN_EMAILS.has(email)
+        const role: UserRole = isConfiguredAdmin
           ? 'admin'
           : invite?.role || placeholderRole || (isNewOrg ? 'admin' : 'rep');
         user = {
@@ -134,13 +155,37 @@ export async function POST(request: Request) {
         placeholders.forEach((p) => tx.delete(p.ref));
       }
 
-      if (invite) {
-        tx.set(orgRef.collection('invites').doc(invite.id), { status: 'accepted', updatedAt: now }, { merge: true });
-        tx.set(adminDb.collection('invites_index').doc(invite.id), { status: 'accepted', updatedAt: now }, { merge: true });
+      if (inviteDoc && !userSnap.exists) {
+        // The document id, not a client-written `id` field (a missing one used to throw here
+        // and lock the invitee out of every sign-in).
+        tx.set(inviteDoc.ref, { status: 'accepted', updatedAt: now }, { merge: true });
+        tx.set(adminDb.collection('invites_index').doc(inviteDoc.id), { status: 'accepted', updatedAt: now }, { merge: true });
       }
 
       return { user, organization };
     });
+
+    if ('refused' in result) {
+      if (result.refused === 'email_unverified') {
+        // Possibly an invitee who signed up with a password and hasn't confirmed it yet: keep
+        // the account so the confirmation link still works.
+        return NextResponse.json(
+          {
+            error: `Confirm your email address first: open the link we sent to ${email || 'your inbox'}, then sign in again. Mustard is invite-only, so use the address your invitation was sent to.`,
+            code: 'email_unverified',
+          },
+          { status: 403 }
+        );
+      }
+      await adminAuth.deleteUser(uid).catch(() => undefined);
+      return NextResponse.json(
+        {
+          error: `Mustard is invite-only and there’s no invitation for ${email || 'this account'}. Ask a workspace admin or manager to invite you, then sign in with that address.`,
+          code: 'invite_required',
+        },
+        { status: 403 }
+      );
+    }
 
     if ('deactivated' in result) {
       return NextResponse.json(

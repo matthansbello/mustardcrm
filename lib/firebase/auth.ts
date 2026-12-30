@@ -95,7 +95,7 @@ export async function resetPassword(email: string): Promise<void> {
 }
 
 /** Passwordless "magic link" sign-in. */
-export async function sendMagicLink(email: string, next = '/dashboard'): Promise<void> {
+export async function sendMagicLink(email: string, next = '/workspace'): Promise<void> {
   const url = `${window.location.origin}/login?next=${encodeURIComponent(next)}`;
   await sendSignInLinkToEmail(auth, email.trim(), { url, handleCodeInApp: true });
   try {
@@ -258,6 +258,10 @@ export async function syncUserProfile(
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (data.code === 'email_unverified') {
+      // Re-send the confirmation link (Firebase rate-limits this) before we sign them out.
+      await sendEmailVerification(fbUser).catch(() => undefined);
+    }
     throw new Error(
       data.error ||
         `Could not load your workspace profile — the server returned an error (HTTP ${res.status}). ` +

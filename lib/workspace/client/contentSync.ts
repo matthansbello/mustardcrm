@@ -132,6 +132,8 @@ export class PageContentSync {
         onStatus: () => this.updateLiveStatus(),
         onUnsyncedChanges: () => this.updateLiveStatus(),
         onClose: ({ event }) => {
+          // 4401 (session expired) needs nothing here: the provider reconnects by itself and
+          // `token` above fetches a fresh ID token.
           if (event.code === 4403) {
             this.setStatus('error', 'Your access to this page was removed.');
             this.provider?.destroy();

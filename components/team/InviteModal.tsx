@@ -92,7 +92,7 @@ export const InviteModal: React.FC<InviteModalProps> = ({ isOpen, onClose, onSuc
         <fieldset>
           <legend className="label">Role</legend>
           <div className="space-y-2">
-            {ROLES.filter((r) => r.value !== 'admin' || user?.role === 'admin').map((r) => (
+            {ROLES.filter((r) => r.value === 'rep' || (r.value === 'manager' ? user?.role === 'admin' || user?.role === 'manager' : user?.role === 'admin')).map((r) => (
               <label
                 key={r.value}
                 className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${

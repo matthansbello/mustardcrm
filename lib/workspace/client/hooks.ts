@@ -93,6 +93,10 @@ export function rowQueryToken(containerPage: Page | null, principals: Principal[
 }
 
 /** Live rows of a database (≤ CLIENT_QUERY_ROW_LIMIT, filtered/sorted client-side). */
+/**
+ * Every live page in a database: its rows **and** its row templates (`isTemplate`). Callers
+ * split them (useDatabaseData): templates must never be shown or counted as rows.
+ */
 export function useRows(databaseId: string | null | undefined, token: Principal | null): Loadable<Page[]> {
   const workspaceId = useWorkspaceStore((s) => s.workspace?.id);
   const [state, setState] = useState<Loadable<Page[]>>({ data: null, loading: true, error: null });

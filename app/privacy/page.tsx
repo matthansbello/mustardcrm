@@ -177,10 +177,11 @@ export default function PrivacyPage() {
 
       <h2 id="shared-workspace">5. Shared workspace visibility</h2>
       <p>
-        The Service operates as a shared team workspace. Everyone who is a member of the workspace can see and edit
-        all contacts, companies, deals and sequences in it, regardless of who added them, and can see other
-        members&apos; names, email addresses, roles and inbox connection status. Do not add information to the
-        workspace that your teammates should not see.
+        The Service operates as a shared team workspace that people join by invitation only. Each contact is visible
+        to the member who owns it, the members it is shared with, and workspace administrators. Companies, deals
+        and sequences are visible to every member, as are other members&apos; names, email addresses, roles and inbox
+        connection status. Docs and wiki pages are visible to the people they are shared with. Do not add
+        information to the workspace that the people it is shared with should not see.
       </p>
 
       <h2 id="sharing">6. How we share information</h2>

@@ -6,10 +6,10 @@ Questions for Matthew (notionprd.md §15), and conflicts found while building. E
 
 | # | Question | Assumed for now |
 |---|---|---|
-| Q1 | Which Google Workspace domain(s) may sign in, and does MustardHQ use Google Workspace? | **Conflict:** the CRM lets **anyone** who signs in join the shared organization (`/api/auth/sync`), while §6.1 asks for a domain allow-list enforced by a `beforeUserCreated` blocking function. The workspace follows the CRM: every CRM member is a workspace member (ADR-003). No blocking function was added, because it would also change who can sign in to the CRM, and that needs approval. To restrict sign-in, confirm the domains and whether the CRM should apply the same rule. |
+| Q1 | Which Google Workspace domain(s) may sign in, and does MustardHQ use Google Workspace? | **Resolved (2026-12-30): joining is invite-only** (ADR-020). Admins and managers invite people, and nobody else can join. A domain allow-list (a `beforeUserCreated` blocking function) is no longer needed. It could still be added on top to stop stray Firebase Auth accounts from being created at all (today they're deleted on first sign-in). |
 | Q2 | Which GCP region is the project in? | Firestore is in **nam5** and the CRM's functions run in `us-central1`. Workspace functions use `us-central1` too, so data stays in one region. |
 | Q3 | Which CRM collections and fields should `crm_link` expose? | Not built (Phase 1 has no `crm_link`). Suggested: contacts (name, email, company, owner), companies (name, domain), deals (name, stage, value). |
-| Q4 | Is there a transactional email provider to reuse for notifications? | Not needed in Phase 1. The CRM sends through each user's Gmail or Zoho mailbox, which isn't suitable for system email. |
+| Q4 | Is there a transactional email provider to reuse for notifications? | Phase 2 queues email in `ws_mail` for the **Trigger Email from Firestore** extension (ADR-015), which needs an SMTP provider (e.g. SendGrid, Mailgun, Google Workspace SMTP relay). Nothing is sent until the extension is installed with its collection set to `ws_mail` and `WS_EMAIL_ENABLED=true`. Which provider? |
 | Q5 | Typesense Cloud or self-hosted on Cloud Run? | Undecided. Search runs on the server over title and preview (ADR-006). Databases over 5,000 rows aren't supported yet. |
 | Q6 | Monthly AI budget ceiling? | Phase 4. |
 | Q7 | Which project templates matter first? | Phase 3. |
@@ -18,9 +18,16 @@ Questions for Matthew (notionprd.md §15), and conflicts found while building. E
 
 | # | Question | Assumed for now |
 |---|---|---|
-| B1 | Should workspace admins be able to invite **guests** who aren't on the CRM team? | No. Guests need a way into Firebase Auth that doesn't join them to the CRM organization (today every sign-in joins it). This needs a CRM change, so it needs approval first. |
-| B2 | Is Hocuspocus on Cloud Run approved for Phase 2 (new service, cost)? | Phase 1 saves Yjs through a Next.js route (ADR-005) and is ready for Hocuspocus. |
+| B1 | Should workspace admins be able to invite **guests** who aren't on the CRM team? | Not yet. With invite-only access (ADR-020), a guest invitation would be a new invite type that joins the workspace but not the CRM. Say if it's wanted. |
+| B2 | Is Hocuspocus on Cloud Run approved (new service, cost)? | Built (`collab/`, ADR-011) but **not deployed**. With one instance scaling to zero, expect a few dollars a month at MustardHQ's size, plus egress. Until it's deployed and `NEXT_PUBLIC_COLLAB_URL` is set, pages save through the API route and there are no live cursors. |
 | B3 | Light theme? | Dark only, to match the CRM (ADR-007). |
-| B4 | The rules tests for **Storage** need JDK 21 (`firebase-tools` 15). This machine has Java 17. | The Firestore rules tests (112) pass. The Storage rules tests are written but not yet run. Install JDK 21 (`brew install --cask temurin@21`) and run `npm run test:rules`. |
-| B5 | Should the CRM sidebar link be called “Docs & wiki” or “Workspace”? | “Docs & wiki”, because the CRM already labels its main nav group “Workspace”. |
-| B6 | Does any CRM write need approval? | None in Phase 1. The workspace only **reads** `organizations/{orgId}/users/{uid}` on bootstrap. |
+| B4 | The rules tests for **Storage** need JDK 21 (`firebase-tools` 15). This machine has Java 17. | The 165 Firestore rules tests pass against the emulator jar. The Storage rules tests are written but haven't run yet. Install JDK 21 (`brew install --cask temurin@21`) and run `npm run test:rules`. |
+| B5 | What should the CRM's link to the workspace be called? | **Resolved:** “Docs & Workspace”, at the top of the CRM sidebar, because it is now the primary app (ADR-019). |
+| B6 | Does any CRM write need approval? | Approved on 2026-12-30: invite-only sign-up, per-contact sharing (ADR-020 and ADR-021) and the security fixes in `docs/phase-2-report.md` change CRM rules and code. The workspace itself still only **reads** CRM users (bootstrap, `wsOnCrmUserWritten`). |
+| B7 | Phase 2 multi-user tests (Playwright, 2–5 browser contexts) | Not written: they need the collab server running with real Firebase Auth users. Add once B2 is approved (a staging project is the safer place). |
+| B8 | Web push notifications (FCM, optional in §7)? | Not built. Needs a service worker, VAPID keys and per-device token storage. Say if it's wanted. |
+| B9 | Published-page links reuse the same token after unpublish and republish. | Kept (old links work again, as in Notion). If a link leaks, there is no "reset link" yet; say if it's needed. |
+| B10 | Should managers see every contact? | No. Only admins see every contact (ADR-021). Managers see their own contacts and those shared with them, like reps. Say if managers should see all. |
+| B11 | Should deals and companies also be per-person? | Not changed: only contacts were asked for. A deal holds just a `contactId` and shows no contact details. |
+| B12 | A full Content-Security-Policy (`script-src`, `connect-src`) | Today's CSP only blocks framing, plugins and `<base>` changes (`next.config.mjs`). A strict script policy needs nonces for Next's inline scripts and a list of every Firebase and Google endpoint. It's a follow-up that should be tested in staging. |
+| B13 | Existing contacts need `visibleTo` before the new rules go live. | Run `scripts/backfill-contact-visibility.mjs` first (`docs/runbooks/security-rollout.md`). Contacts with no owner become admin-only unless `--unowned=<uid>` is given. |

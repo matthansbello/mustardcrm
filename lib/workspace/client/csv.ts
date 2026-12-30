@@ -11,7 +11,9 @@ import { updateDatabase } from './hooks';
 /** CSV of the given rows and columns (the current view), using display text. */
 export function rowsToCsv(rows: RowRecord[], columns: PropertyDef[], ctx: QueryContext): string {
   const data = rows.map((row) => columns.map((p) => (p.type === 'title' ? row.title : valueToText(getRowValue(row, p), p, ctx))));
-  return Papa.unparse({ fields: columns.map((c) => c.name), data });
+  // escapeFormulae: cells starting with = + - @ (tab/CR) get a leading ' so spreadsheet apps
+  // don't run them as formulas when someone opens the export (CSV injection).
+  return Papa.unparse({ fields: columns.map((c) => c.name), data }, { escapeFormulae: true });
 }
 
 export function downloadCsv(filename: string, csv: string) {

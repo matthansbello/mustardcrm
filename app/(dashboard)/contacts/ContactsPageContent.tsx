@@ -30,7 +30,7 @@ const STAGES: ContactLifecycleStage[] = [
 
 export default function ContactsPageContent() {
   const containerRef = useGsapReveal<HTMLDivElement>();
-  const { organization } = useAuthStore();
+  const { organization, user } = useAuthStore();
   const searchParams = useSearchParams();
   const router = useRouter();
 
@@ -178,8 +178,10 @@ export default function ContactsPageContent() {
         title="Contacts"
         description={
           isLoading
-            ? 'Everyone in your shared workspace.'
-            : `${contacts.length.toLocaleString()} ${contacts.length === 1 ? 'person' : 'people'} in your shared workspace.`
+            ? 'Contacts you own or that are shared with you.'
+            : `${contacts.length.toLocaleString()} ${contacts.length === 1 ? 'contact' : 'contacts'} you own or that are shared with you${
+                user?.role === 'admin' ? ' (as an admin you see every contact)' : ''
+              }.`
         }
         actions={
           <>

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { sanitizePublicState } from '@/lib/workspace/core/publicDoc';
 import { mergeIntoSnapshot, readSnapshot } from '@/lib/workspace/core/snapshot';
 import { loadPublicPage } from '@/lib/workspace/server/collab';
 import { getWsContext, handle, HttpError } from '@/lib/workspace/server/context';
@@ -18,7 +19,10 @@ export async function POST(request: Request, { params }: Params) {
     if (!copy) throw new HttpError(500, 'Could not create the copy.', 'internal');
     const bucket = ctx.admin.adminStorage.bucket();
     const { state } = await readSnapshot(bucket, page.id);
-    if (state.byteLength) await mergeIntoSnapshot(bucket, copy.id, state);
+    // The copy gets exactly what the public page shows (no private titles or database ids).
+    const publicPageIds = new Set([meta.rootId, meta.id, ...meta.path.map((p) => p.id), ...meta.children.map((c) => c.id)]);
+    const clean = sanitizePublicState(state, { publicPageIds });
+    if (clean.byteLength) await mergeIntoSnapshot(bucket, copy.id, clean);
     return NextResponse.json({ page: copy }, { status: 201 });
   });
 }

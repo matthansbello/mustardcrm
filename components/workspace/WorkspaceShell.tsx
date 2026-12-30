@@ -72,7 +72,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
           <p className="mt-1.5 text-sm text-fg-muted">{error}</p>
           <div className="mt-5 flex justify-center gap-2">
             <button className="btn btn-secondary" onClick={() => window.location.reload()}>Try again</button>
-            <Link href="/dashboard" className="btn btn-primary">Back to the CRM</Link>
+            <Link href="/dashboard" className="btn btn-primary">Open the CRM</Link>
           </div>
         </div>
       </div>

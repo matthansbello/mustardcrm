@@ -72,7 +72,7 @@ Collection names are duplicated there from `lib/workspace/shared/config.ts`, wit
 - Yjs merges are commutative, so concurrent saves never lose edits.
 - The storage format is the one Hocuspocus will use, so Phase 2 can switch the transport without migrating any content.
 
-**Limits.** There are no live cursors, and other people's changes show up on their next save, not keystroke by keystroke. Both are Phase 2 work.
+**Limits.** There are no live cursors, and other people's changes show up on their next save, not keystroke by keystroke. Phase 2 adds both when the collab server is configured (ADR-011); this route stays as the fallback.
 
 ## ADR-006: Search over titles and previews until Typesense is decided
 
@@ -104,3 +104,112 @@ Workspace documents store times as ISO-8601 strings, not Firestore `Timestamp`s.
 Files in pages are uploaded to `uploads/{ws}/{pageId}/{uuid}-{name}`. Storage rules check page access, size (≤ 50 MB) and an allow-list of content types; HTML, SVG and JS are refused. Blocks store the Firebase download URL, so images render in `<img>` without a signed-URL round trip.
 
 **Trade-off.** Anyone holding a URL can fetch that file until the token is revoked. Phase 2 can move to short-lived signed URLs if this matters.
+
+---
+
+# Phase 2
+
+## ADR-011: Live co-editing through Hocuspocus on Cloud Run, optional per deployment
+
+**Decision.**
+- **Server.** `collab/` is a Hocuspocus v4 server for Cloud Run.
+  - **Auth.** It verifies the Firebase ID token (revocation checked) on connect and loads the page and the member.
+  - **Access.** It allows the connection only with view access. The connection is read-only unless the user can edit and the page isn't trashed, archived or locked.
+  - **Revocation.** While a document is open, a Firestore listener on the page re-checks everyone connected. Anyone who lost access is disconnected with close code `4403`, and read-only flags update when the page is locked.
+- **Storage.** Content persists to the same Storage snapshot as ADR-005 (merge under `ifGenerationMatch`): 2 s debounce, 10 s maximum. Derived fields, versions, activity and mention notifications run through `lib/workspace/core/afterSave.ts`, the same code the save route uses.
+- **Client.** The client connects when `NEXT_PUBLIC_COLLAB_URL` is set. Live cursors and selections use Yjs awareness, with each member's name and a colour. Without the variable, the Phase 1 route saving (ADR-005) is used unchanged. If the socket can't connect within 4 s, the page falls back to the route.
+
+**Why optional.** It is a new paid service, still waiting on approval (B2). The app works fully without it; only real-time typing and cursors depend on it.
+
+## ADR-012: A framework-free server core shared by routes, the collab server and functions
+
+`lib/workspace/core/` holds the server logic that more than one runtime needs:
+- `snapshot.ts`: read and merge Yjs snapshots;
+- `derive.ts`: previews, links and mentions;
+- `records.ts`: notifications, the Updates feed, the audit log and versions;
+- `afterSave.ts`;
+- `purge.ts`: delete a page tree with everything attached to it.
+
+It uses relative imports and Admin SDK types only. `collab/` and `functions-workspace/` bundle it with esbuild, so there is one implementation of each rule, not three copies drifting apart.
+
+## ADR-013: Presence as a Firestore heartbeat, not Realtime Database
+
+The project has no Realtime Database instance.
+- **Heartbeat.** Each tab writes `ws_presence/{ws}_{uid}` with `{pageId, editing, at}`: on change, and every 45 s while visible. Entries older than 120 s count as offline.
+- **Rules.** People can write only their own document, with exactly those fields.
+- **Uses.** This powers the avatars at the top of a page and the "X is editing" markers on database rows.
+- **Cursors** come from Hocuspocus awareness, not Firestore.
+
+**Cost.** For about 50 people this is a few thousand writes a day.
+
+## ADR-014: Comments through BlockNote's ThreadStore, stored in Firestore, written by the server
+
+- **Inline comments.** Inline threads use BlockNote's comments extension. The anchor is a `comment` mark in the Yjs document, so it moves with the text as it is edited.
+- **Storage and writes.** `FirestoreThreadStore` reads `ws_comment_threads` and `ws_comments` live, and sends every write through `POST /api/ws/comments`. The server checks comment access, authorship and editor rights, and sends notifications. Clients can't write either collection.
+- **Other kinds.** Page discussions (`kind: 'page'`) and property comments on database rows (`kind: 'property'`) use the same collections and are shown in the comments panel.
+
+**Data-loss guard.** The `comment` mark is registered in **every** editor: viewers, version previews and published pages included (`CommentMarkOnly`). Without it, y-prosemirror deletes text that carries an unknown mark from the Yjs document as it loads. That deletion could then sync back from a viewer's offline cache.
+
+## ADR-015: Email through the "Trigger Email from Firestore" extension, off by default
+
+- **Queue.** Notification emails are queued in `ws_mail` in the extension's format (`{to, message: {subject, text, html}}`). Nothing is sent unless `WS_EMAIL_ENABLED=true` and the extension is installed (Q4).
+- **Timing.** Mentions, assignments and access requests are emailed right away. Everything else goes into an hourly digest (`wsEmailDigest`) of unread notifications.
+- **Preferences.** People choose immediate and digest email, and mute types, in Settings. All text in emails is HTML-escaped.
+- **Not built.** Web push through FCM (optional in §7) needs a service worker, VAPID keys and token storage (B8).
+
+## ADR-016: Publish to web via a secret token, served only by the server
+
+- **Turning it on.** Publishing gives a page `publicShare = {enabled, token, allowDuplicate, indexable: false}`. The token is a 32-character random id. It stays the same if the page is unpublished and published again, so old links work again (see the security notes in `docs/phase-2-report.md`).
+- **Serving.** `/share/{token}` renders read-only from `GET /api/share/{token}` (metadata) and `/content` (Yjs). The server returns only the published page and its non-trashed descendants: no ACLs, member data or other page ids. Responses carry `X-Robots-Tag: noindex`.
+- **What's hidden.** Database blocks render as "not shown on published pages", and people mentions show only their label.
+- **Duplicate** needs sign-in and `allowDuplicate`, and copies into the person's Private section.
+
+## ADR-017: Versions every 10 minutes of editing, kept 30 days, then one a day
+
+- **Saving.** After a save, a version is written if the last one is over 10 minutes old (`versions/{pageId}/{ts}.bin` plus a `ws_versions` doc). Editors can also save a named version.
+- **Restoring.** Restore first saves the current state as "Before restore", then replaces the document through the editor. The change is therefore collaborative, can be undone, and is logged in the Updates feed. History is never lost.
+- **Thinning.** `wsThinVersions` keeps every version for 30 days, then the first version of each day per page. Named versions are kept.
+
+## ADR-018: Teamspace visibility enforced by rules, so client queries must be provable
+
+- **Rule.** Private teamspaces are readable only by their members and by workspace admins.
+- **Queries.** Firestore checks a query against the rule, not against the data. So members list teamspaces with two queries: `visibility in ['open', 'closed']`, plus `memberIds array-contains me`. Admins list them all.
+- **Pitfall.** Don't write the rule as `data.get('visibility', 'open')`: with it, the emulator allowed an unfiltered list that would have returned private teamspaces.
+- **Sidebar.** The sidebar shows only the teamspaces you belong to; the rest are under **Teamspaces**.
+
+
+## ADR-019: Docs & Workspace is the primary app; the CRM is secondary
+
+- **Decision (Matthew, 2026-12-30).** Docs & Workspace is where people land. `/`, sign-in, accepting an invitation, the home-screen app and the end of onboarding all open `/workspace`.
+- **Navigation.** The CRM sidebar starts with an "Apps" group linking to Docs & Workspace, above its own "CRM" group. The workspace sidebar has a "Mustard CRM" link, and the workspace menu has "Open Mustard CRM". Guests don't see either link.
+- **Unchanged.** CRM routes and data stay where they are. `/dashboard` is still the CRM home.
+
+## ADR-020: Joining is invite-only
+
+- **Decision (Matthew, 2026-12-30).** Nobody joins without an invitation. This replaces "anyone who signs in joins as a rep", and settles open question Q1.
+- **Server (`/api/auth/sync`).** A first sign-in needs a pending invite or an invite placeholder for the person's **verified** email, which also sets their role. Anyone in `MUSTARD_ADMIN_EMAILS` may also join. The organization's very first sign-in still creates it, but only for an address in that list when the list is set.
+  - Anyone else gets `403 invite_required`, and the empty Firebase Auth account is deleted.
+  - An unverified password sign-up gets `403 email_unverified`. The account is kept, so the confirmation link still works, and a new link is sent.
+- **Who invites.** Admins and managers. Managers grant rep or manager, and only admins grant admin. The Firestore rules enforce this on `invites`, `invites_index` and invite placeholders. The Team page hides the invite buttons from reps.
+- **Workspace.** No change: the workspace already requires an active CRM membership (ADR-003), so invite-only covers both apps.
+- **Not built.** Guests who aren't on the CRM team (B1).
+
+## ADR-021: Contacts are visible to their owner, the people they're shared with, and admins
+
+- **Decision (Matthew, 2026-12-30).** Contacts are no longer visible to the whole team. They use per-contact sharing.
+- **Model.** Each contact has `visibleTo: string[]`, made of the owner's uid plus everyone it's shared with. Admins see every contact; managers don't get extra visibility.
+- **Rules.**
+  - **Read:** an admin, or someone listed in `visibleTo`. List queries must filter on `where('visibleTo', 'array-contains', uid)`. The client does this through `contactScope()` in `lib/services/contactAccess.ts`.
+  - **Edit details:** anyone who can see the contact.
+  - **Change `ownerId` or `visibleTo`, or delete:** the owner or an admin.
+  - **Always:** the owner must be in `visibleTo`, and the list holds at most 100 people.
+  - **Activity and notes** follow the contact.
+- **Server routes, for jobs a browser can no longer do:**
+  - `POST /api/crm/contacts/lookup` checks duplicate emails across everyone's contacts. It returns a contact id only when the caller can see that contact.
+  - `POST /api/crm/team/deactivate` reassigns a deactivated person's contacts and deals, ends their sessions and suspends their workspace membership.
+- **Sending.** Sequences only email contacts their sender can see. Contacts without `visibleTo` still send until they are backfilled.
+- **Related data.**
+  - `emailEvents` (they include recipient addresses) are admin-only.
+  - Deals and companies are still team-wide. A deal holds only a `contactId`; the deal screens show no contact details. Company pages count only the contacts you can see.
+- **Migration.** `scripts/backfill-contact-visibility.mjs` sets `visibleTo = [ownerId]` on existing contacts. Run it **before** deploying the rules (see `docs/runbooks/security-rollout.md`). Until then, those contacts are admin-only.
+- **Pitfall found while testing.** In rules v2, `match /{sub=**}` also matches the parent document itself. The old subcollection rules under contacts and sequences therefore also applied to the contact and sequence documents, and skipped their checks. Both now match exactly one level (`/{sub}/{subId}`).

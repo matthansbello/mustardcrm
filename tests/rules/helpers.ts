@@ -196,7 +196,25 @@ export const DOCS: Record<string, Record<string, unknown>> = {
     role: 'rep',
     status: 'suspended',
   },
-  'organizations/org_mustard/contacts/x': { id: 'x', name: 'Contact X' },
+  'organizations/org_mustard/users/u_crm_admin': { id: 'u_crm_admin', orgId: 'org_mustard', role: 'admin', status: 'active' },
+  'organizations/org_mustard/users/u_crm_mgr': { id: 'u_crm_mgr', orgId: 'org_mustard', role: 'manager', status: 'active' },
+  'organizations/org_mustard/users/u_crm_rep2': { id: 'u_crm_rep2', orgId: 'org_mustard', role: 'rep', status: 'active' },
+  // Per-person contacts (ADR-021): x is u_crm's, y is rep2's, z is rep2's shared with u_crm.
+  'organizations/org_mustard/contacts/x': { id: 'x', orgId: 'org_mustard', name: 'Contact X', ownerId: U.crm, visibleTo: [U.crm] },
+  'organizations/org_mustard/contacts/y': { id: 'y', orgId: 'org_mustard', name: 'Contact Y', ownerId: 'u_crm_rep2', visibleTo: ['u_crm_rep2'] },
+  'organizations/org_mustard/contacts/z': { id: 'z', orgId: 'org_mustard', name: 'Contact Z', ownerId: 'u_crm_rep2', visibleTo: ['u_crm_rep2', U.crm] },
+  'organizations/org_mustard/contacts/legacy': { id: 'legacy', orgId: 'org_mustard', name: 'Old contact', ownerId: U.crm },
+  'organizations/org_mustard/contacts/y/activity/a1': { id: 'a1', contactId: 'y', type: 'note' },
+  'organizations/org_mustard/contacts/z/activity/a1': { id: 'a1', contactId: 'z', type: 'note' },
+  'organizations/org_mustard/sequences/s1': {
+    id: 's1',
+    orgId: 'org_mustard',
+    createdBy: U.crm,
+    status: 'active',
+    steps: [],
+    settings: { senderUserIds: [U.crm] },
+  },
+  'organizations/org_mustard/invites/inv_old': { id: 'inv_old', orgId: 'org_mustard', email: 'old@x.com', role: 'rep', status: 'pending' },
   [`tokens/${U.crm}`]: { accessToken: 'secret' },
 };
 

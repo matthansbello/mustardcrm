@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { adminAuth } from '@/lib/firebase/admin';
 import { signOAuthState } from '@/lib/crypto';
+import { newOAuthNonce, setOAuthNonceCookie } from '@/lib/auth/oauthNonce';
 import { SHARED_ORG_ID } from '@/lib/auth/domains';
 import { getZohoRedirectUri, isValidRedirectUri } from '@/lib/appUrl';
 import { buildZohoAuthUrl, zohoConfig } from '@/lib/email/providers/zoho';
@@ -40,7 +41,10 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const returnTo = searchParams.get('returnTo') || '/settings?mail=connected';
-  const state = signOAuthState({ userId, orgId: SHARED_ORG_ID, returnTo, provider: 'zoho' });
+  const nonce = newOAuthNonce();
+  const state = signOAuthState({ userId, orgId: SHARED_ORG_ID, returnTo, provider: 'zoho', nonce });
 
-  return NextResponse.json({ url: buildZohoAuthUrl({ redirectUri, state }) });
+  const response = NextResponse.json({ url: buildZohoAuthUrl({ redirectUri, state }) });
+  setOAuthNonceCookie(response, nonce);
+  return response;
 }

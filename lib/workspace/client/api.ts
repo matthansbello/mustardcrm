@@ -39,6 +39,11 @@ async function authHeader(): Promise<Record<string, string>> {
   return { Authorization: `Bearer ${await user.getIdToken()}` };
 }
 
+/** Authenticated JSON request to a workspace API route; throws ApiError with the server's message. */
+export async function wsRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return request<T>(path, init);
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(path, {
     ...init,

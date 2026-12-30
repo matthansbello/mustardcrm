@@ -6,9 +6,12 @@ service firebase.storage {
       return request.auth != null;
     }
 
+    // Active members only: deactivated (and invited-but-not-joined) users keep their member
+    // doc, so existence alone isn't enough.
     function belongsToOrg(orgId) {
       return isAuthenticated() &&
-        firestore.exists(/databases/(default)/documents/organizations/$(orgId)/users/$(request.auth.uid));
+        firestore.exists(/databases/(default)/documents/organizations/$(orgId)/users/$(request.auth.uid)) &&
+        firestore.get(/databases/(default)/documents/organizations/$(orgId)/users/$(request.auth.uid)).data.status == 'active';
     }
 
     // Org-scoped imports — authenticated org members can upload; only Admin SDK reads for processing
@@ -16,7 +19,8 @@ service firebase.storage {
       allow read: if belongsToOrg(orgId);
       allow write: if belongsToOrg(orgId)
         && request.resource.size < 25 * 1024 * 1024
-        && request.resource.contentType.matches('text/csv|application/.*|text/plain');
+        // CSV / spreadsheets only (application/.* also admitted xhtml and javascript).
+        && request.resource.contentType.matches('text/csv|text/plain|application/csv|application/vnd[.]ms-excel|application/vnd[.]openxmlformats-officedocument[.]spreadsheetml[.]sheet');
     }
 
     match /organizations/{orgId}/error-reports/{allPaths=**} {

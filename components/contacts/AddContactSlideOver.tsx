@@ -106,7 +106,7 @@ export const AddContactSlideOver: React.FC<AddContactSlideOverProps> = ({ isOpen
       onClose={handleClose}
       variant="right"
       title="Add contact"
-      description="Everyone in the workspace will be able to see this contact."
+      description="Only you (and admins) will see this contact until you share it with teammates."
       locked={isSaving}
       footer={
         <>

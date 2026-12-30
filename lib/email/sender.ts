@@ -2,7 +2,7 @@ import { google } from 'googleapis';
 import { adminDb } from '@/lib/firebase/admin';
 import { decryptToken, encryptToken } from '@/lib/crypto';
 import { createRawMimeEmail } from './mime';
-import { buildTrackedHtml } from './tracking';
+import { buildTrackedHtml, TRACKING_SIGNING_ENABLED } from './tracking';
 import { getMailbox, getZohoAccessToken, markNeedsReauth } from './mailbox';
 import { sendZohoMail, ZohoApiError } from './providers/zoho';
 
@@ -164,6 +164,8 @@ export async function sendSequenceEmail(payload: SendEmailPayload): Promise<Send
       stepIndex,
       type: 'sent',
       timestamp: now,
+      // Links in this email are signed: unsigned tracking requests for it are rejected.
+      signedLinks: TRACKING_SIGNING_ENABLED(),
       metadata: { messageId, recipientEmail, senderEmail: fromAddress, provider, threadId },
     });
 

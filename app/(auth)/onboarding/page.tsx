@@ -69,7 +69,7 @@ function OnboardingContent() {
   };
 
   const handleFinish = () => {
-    router.push('/dashboard');
+    router.push('/workspace');
   };
 
   const steps = ['Workspace', 'Inbox', 'Contacts'];
@@ -108,7 +108,7 @@ function OnboardingContent() {
                 <p className="text-xs font-medium text-fg-subtle">Step 1 of 3</p>
                 <h1 className="mt-1 text-2xl font-semibold text-fg">Name your workspace</h1>
                 <p className="mt-1 text-sm text-fg-muted">
-                  Everyone who signs in joins this workspace and sees the same contacts.
+                  Your team joins by invitation. Docs and wikis are shared with the team; each contact is visible to its owner, the people it’s shared with, and admins.
                 </p>
               </div>
               <div>

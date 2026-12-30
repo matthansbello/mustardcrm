@@ -115,7 +115,7 @@ export function PublicPageView({ token, subPageId }: { token: string; subPageId:
     <PublicRenderContext.Provider value={render}>
       <header className="sticky top-0 z-20 flex h-11 items-center gap-2 border-b border-line/60 bg-canvas/95 px-4 backdrop-blur-sm">
         <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 text-[13px] text-fg-muted">
-          {meta.path.slice(0, -1).map((c) => (
+          {meta.path.map((c) => (
             <React.Fragment key={c.id}>
               <Link href={render.hrefFor(c.id) || '#'} className="truncate rounded px-1 py-0.5 hover:bg-surface-2 hover:text-fg">
                 {c.title || 'Untitled'}

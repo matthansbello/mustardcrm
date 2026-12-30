@@ -15,7 +15,7 @@ export function LegalPage({ title, intro, children }: LegalPageProps) {
     <div className="min-h-screen bg-canvas">
       <header className="sticky top-0 z-10 border-b border-line bg-canvas">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between">
-          <Link href="/dashboard" aria-label={`${LEGAL.productName} home`}>
+          <Link href="/" aria-label={`${LEGAL.productName} home`}>
             <Logo size={24} />
           </Link>
           <nav className="flex items-center gap-4 text-sm text-fg-muted">

@@ -30,9 +30,30 @@ service cloud.firestore {
       return isMember(orgId) && myRole(orgId) in ['admin', 'manager'];
     }
 
-    // Reps can invite reps/managers; only admins can hand out admin.
+    // Joining is invite-only (ADR-020) and only admins and managers invite. Nobody can
+    // hand out a role above their own: managers invite reps and managers, only admins
+    // hand out admin.
     function canGrantRole(orgId, role) {
-      return role in ['rep', 'manager'] || (role == 'admin' && isAdmin(orgId));
+      return isManager(orgId)
+        && (role in ['rep', 'manager'] || (role == 'admin' && isAdmin(orgId)));
+    }
+
+    // A pending invite as created by the Team page: its own id, a string email, and a
+    // role the inviter may grant. /api/auth/sync trusts `role` for new users only.
+    function validNewInvite(orgId, inviteId) {
+      return request.resource.data.id == inviteId
+        && request.resource.data.orgId == orgId
+        && request.resource.data.status == 'pending'
+        && request.resource.data.email is string
+        && canGrantRole(orgId, request.resource.data.role);
+    }
+
+    // Managers may cancel or edit an invite, but never raise its role beyond their own
+    // or re-point it at another email, id or organization.
+    function validInviteUpdate(orgId) {
+      return isManager(orgId)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'orgId', 'email'])
+        && (request.resource.data.role == resource.data.role || canGrantRole(orgId, request.resource.data.role));
     }
 
     // OAuth tokens — Server / Admin SDK only
@@ -45,8 +66,8 @@ service cloud.firestore {
       allow read: if isAuthenticated() && isMember(resource.data.orgId);
       allow create: if isAuthenticated()
         && isMember(request.resource.data.orgId)
-        && canGrantRole(request.resource.data.orgId, request.resource.data.role);
-      allow update: if isAuthenticated() && isManager(resource.data.orgId);
+        && validNewInvite(request.resource.data.orgId, inviteId);
+      allow update: if isAuthenticated() && validInviteUpdate(resource.data.orgId);
       allow delete: if false;
     }
 
@@ -71,15 +92,50 @@ service cloud.firestore {
 
       match /invites/{inviteId} {
         allow read: if isMember(orgId);
-        allow create: if isMember(orgId) && canGrantRole(orgId, request.resource.data.role);
-        allow update, delete: if isManager(orgId);
+        allow create: if isMember(orgId) && validNewInvite(orgId, inviteId);
+        allow update: if validInviteUpdate(orgId);
+        allow delete: if isManager(orgId);
       }
 
-      // Shared CRM data — every workspace member can see and edit everything.
+      // Contacts are per-person (ADR-021): `visibleTo` lists who can see a contact (its
+      // owner plus the people it's shared with) and admins see them all. Anyone who can
+      // see a contact may edit its details; only its owner or an admin may change who owns
+      // or sees it, or delete it. List queries must filter on visibleTo (array-contains
+      // uid) unless the caller is an admin. Server routes and functions use the Admin SDK.
+      function canSeeContact(orgId, data) {
+        return isAdmin(orgId) || (isMember(orgId) && request.auth.uid in data.visibleTo);
+      }
+
+      function canManageContact(orgId, data) {
+        return isAdmin(orgId) || (isMember(orgId) && data.ownerId == request.auth.uid);
+      }
+
+      function validContactAccess(data) {
+        return data.visibleTo is list
+          && data.visibleTo.size() <= 100
+          && data.ownerId is string
+          && data.ownerId in data.visibleTo;
+      }
+
       match /contacts/{contactId} {
-        allow read, write: if isMember(orgId);
-        match /{sub=**} {
-          allow read, write: if isMember(orgId);
+        allow read: if canSeeContact(orgId, resource.data);
+        allow create: if isMember(orgId)
+          && request.resource.data.id == contactId
+          && request.resource.data.orgId == orgId
+          && validContactAccess(request.resource.data)
+          && (isAdmin(orgId) || request.resource.data.ownerId == request.auth.uid);
+        allow update: if canSeeContact(orgId, resource.data)
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'orgId'])
+          && validContactAccess(request.resource.data)
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerId', 'visibleTo'])
+              || canManageContact(orgId, resource.data));
+        allow delete: if canManageContact(orgId, resource.data);
+        // Activity and notes follow the contact. (One level only: in rules v2 `{sub=**}`
+        // also matches the contact document itself, which would bypass the rules above.)
+        match /{sub}/{subId} {
+          allow read, write: if isAdmin(orgId)
+            || (isMember(orgId)
+                && request.auth.uid in get(/databases/$(database)/documents/organizations/$(orgId)/contacts/$(contactId)).data.visibleTo);
         }
       }
 
@@ -103,20 +159,43 @@ service cloud.firestore {
         allow read, write: if isMember(orgId);
       }
 
+      // Sequences send from the mailboxes in settings.senderUserIds, so nobody may point a
+      // sequence at someone else's mailbox, and only its creator (or a manager) may change
+      // what it sends. Anyone may still pause or resume (status only).
       match /sequences/{sequenceId} {
-        allow read, write: if isMember(orgId);
-        match /{sub=**} {
-          allow read, write: if isMember(orgId);
+        allow read: if isMember(orgId);
+        allow create: if isMember(orgId)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.settings.senderUserIds == [request.auth.uid];
+        allow update: if isMember(orgId)
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'orgId', 'createdBy'])
+          && (request.resource.data.settings.senderUserIds == resource.data.settings.senderUserIds
+              || request.resource.data.settings.senderUserIds == [request.auth.uid])
+          && (resource.data.createdBy == request.auth.uid
+              || isManager(orgId)
+              || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['steps', 'settings']));
+        allow delete: if isMember(orgId) && (resource.data.createdBy == request.auth.uid || isManager(orgId));
+        // Enrollments decide who gets emailed from the sequence's mailbox. (One level only:
+        // `{sub=**}` would also match the sequence document and skip the checks above.)
+        match /{sub}/{subId} {
+          allow read: if isMember(orgId);
+          allow write: if isMember(orgId)
+            && (get(/databases/$(database)/documents/organizations/$(orgId)/sequences/$(sequenceId)).data.createdBy == request.auth.uid
+                || isManager(orgId));
         }
       }
 
       match /importJobs/{jobId} {
-        allow read, create: if isMember(orgId);
+        allow read: if isMember(orgId);
+        // The import processor makes `ownerId` the owner of every imported contact.
+        allow create: if isMember(orgId) && request.resource.data.ownerId == request.auth.uid;
         allow update, delete: if false;
       }
 
+      // Events name the contact and recipient address; nothing in the app reads them from
+      // the browser, so only admins may (contacts are per-person, ADR-021).
       match /emailEvents/{eventId} {
-        allow read: if isMember(orgId);
+        allow read: if isAdmin(orgId);
         allow write: if false;
       }
 
@@ -193,9 +272,11 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys();
     }
 
-    // If the write touches updatedBy / lastEditedBy, it must name the caller.
+    // Every client edit must name its author: updatedBy is the caller (the Updates feed and
+    // "assigned" notifications credit updatedBy, so leaving it out would credit the
+    // previous editor), and lastEditedBy, when written, is the caller too.
     function wsStampsCaller() {
-      return (!('updatedBy' in wsChanged()) || request.resource.data.updatedBy == request.auth.uid)
+      return request.resource.data.updatedBy == request.auth.uid
         && (!('lastEditedBy' in wsChanged()) || request.resource.data.lastEditedBy == request.auth.uid);
     }
 
@@ -266,11 +347,17 @@ service cloud.firestore {
             == request.resource.data.containerPageId
         && request.resource.data.workspaceId == wsPage(request.resource.data.containerPageId).workspaceId
         && request.resource.data.createdBy == request.auth.uid
-        && request.resource.data.type in ['table', 'board', 'list', 'calendar', 'timeline', 'gallery', 'chart', 'form'];
+        && request.resource.data.type in ['table', 'board', 'list', 'calendar', 'timeline', 'gallery', 'chart', 'form']
+        // A public form's link token is issued by the server (/api/ws/forms) only.
+        && request.resource.data.get('form', {}).get('publicToken', null) == null;
       allow update: if isAuthenticated()
         && wsCanWrite(wsPage(resource.data.containerPageId))
         && !wsChanged().hasAny(['id', 'workspaceId', 'databaseId', 'containerPageId', 'createdAt', 'createdBy'])
         && request.resource.data.type in ['table', 'board', 'list', 'calendar', 'timeline', 'gallery', 'chart', 'form']
+        && request.resource.data.get('form', {}).get('publicToken', null)
+            == resource.data.get('form', {}).get('publicToken', null)
+        && request.resource.data.get('form', {}).get('isPublic', false)
+            == resource.data.get('form', {}).get('isPublic', false)
         && wsStampsCaller();
       allow delete: if isAuthenticated() && wsCanWrite(wsPage(resource.data.containerPageId));
     }
@@ -369,12 +456,56 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // --- Phase 3: work management, automations, integrations -----------------
+
+    // Reminders are created by the server from date values and @date mentions; the
+    // people being reminded can see them. Queries must filter on userIds array-contains me.
+    match /ws_reminders/{reminderId} {
+      allow get, list: if isAuthenticated()
+        && request.auth.uid in resource.data.userIds
+        && wsIsMember(resource.data.workspaceId);
+      allow write: if false;
+    }
+
+    // Automations and their run log: readable with the database (containerPageId is
+    // denormalised, like views); written only through /api/ws/automations and functions.
+    // Queries must filter on containerPageId.
+    match /ws_automations/{automationId} {
+      allow get, list: if isAuthenticated() && wsCanRead(wsPage(resource.data.containerPageId));
+      allow write: if false;
+    }
+    match /ws_automation_runs/{runId} {
+      allow get, list: if isAuthenticated() && wsCanRead(wsPage(resource.data.containerPageId));
+      allow write: if false;
+    }
+
+    // Google connection status: only its owner. Tokens are in ws_secrets_oauth.
+    match /ws_integrations/{integrationId} {
+      allow get, list: if isAuthenticated()
+        && resource.data.uid == request.auth.uid
+        && wsIsMember(resource.data.workspaceId);
+      allow write: if false;
+    }
+
+    // Google Chat webhooks: names are visible to members (to pick one in an automation);
+    // the URLs themselves live in ws_secrets_integrations.
+    match /ws_chat_webhooks/{webhookId} {
+      allow get, list: if isAuthenticated() && wsIsMember(resource.data.workspaceId);
+      allow write: if false;
+    }
+
     // Server-only workspace collections (Admin SDK). Listed so the intent is explicit;
     // anything not matched above is denied by default anyway.
     match /ws_secrets_oauth/{docId} {
       allow read, write: if false;
     }
-    match /ws_automation_runs/{docId} {
+    match /ws_secrets_integrations/{docId} {
+      allow read, write: if false;
+    }
+    match /ws_calendar_links/{docId} {
+      allow read, write: if false;
+    }
+    match /ws_calendar_channels/{docId} {
       allow read, write: if false;
     }
     match /ws_ai_usage/{docId} {
