@@ -39,6 +39,7 @@
     "node_modules",
     "functions",
     "tests/rules",
-    "functions-workspace"
+    "functions-workspace",
+    "collab"
   ]
 }
