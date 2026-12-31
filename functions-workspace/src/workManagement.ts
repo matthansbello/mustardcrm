@@ -2,7 +2,8 @@
  * Phase 3 Cloud Functions: work management (§8.1). Re-exported from ./index.ts.
  *
  * - wsOnRowWritten: keeps two-way relations in sync, derives the My Tasks fields
- *   (`computed.assigneeIds / dueAt / done`) and keeps date-property reminders up to date.
+ *   (`computed.assigneeIds / dueAt / done`), caches formula values (`computed.formulas`,
+ *   see ./formulas.ts) and keeps date-property reminders up to date.
  * - wsFireReminders: every minute, sends due reminders to the inbox.
  * - wsRunRecurrences: every 5 minutes, makes the next row from recurring row templates.
  *
@@ -21,6 +22,8 @@ import { calendarDay } from '../../lib/workspace/shared/query/dates';
 import { nextReverseValue, planRelationSync, verifiedReverse, twoWayRelations } from '../../lib/workspace/shared/relationSync';
 import type { Database, Page, PropertyValue, Reminder, Workspace } from '../../lib/workspace/shared/types';
 import { deriveComputed, dueProperty, nextRecurrence, reminderId, reminderTargets } from '../../lib/workspace/shared/workItems';
+import { formulaInputsChanged, hasFormulas } from '../../lib/workspace/shared/formula/apply';
+import { firestoreFormulaSource, formulaUpdateFor } from './formulas';
 
 const REGION = 'us-central1';
 const db = (): Firestore => getFirestore();
@@ -78,6 +81,17 @@ export const wsOnRowWritten = onDocumentWritten({ document: `${COLLECTIONS.pages
   if (JSON.stringify(current.assigneeIds ?? []) !== JSON.stringify(computed.assigneeIds)) update['computed.assigneeIds'] = computed.assigneeIds;
   if ((current.dueAt ?? null) !== computed.dueAt) update['computed.dueAt'] = computed.dueAt;
   if ((current.done ?? false) !== computed.done) update['computed.done'] = computed.done;
+
+  // Formula values (Phase 4, ./formulas.ts): only when something a formula reads changed, so
+  // this computed-only write doesn't set off another evaluation.
+  const formulasPresent = hasFormulas(database.properties);
+  if (formulaInputsChanged(before, after) || (formulasPresent && current.formulas === undefined) || (!formulasPresent && current.formulas !== undefined)) {
+    try {
+      Object.assign(update, await formulaUpdateFor(firestore, database, { ...after, id: pageId }, { source: firestoreFormulaSource(firestore, cache) }));
+    } catch (err) {
+      logger.error('formula evaluation failed', { pageId, databaseId: database.id, message: err instanceof Error ? err.message : String(err) });
+    }
+  }
   if (Object.keys(update).length) await event.data!.after.ref.update(update);
 
   await syncReminders(firestore, database, before, after, computed.assigneeIds);

@@ -4,6 +4,7 @@ import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useModalReveal } from '@/lib/hooks/useModalReveal';
+import { useFocusTrap } from '@/lib/hooks/useFocusTrap';
 
 interface ModalProps {
   isOpen: boolean;
@@ -37,6 +38,8 @@ export function Modal({
   locked = false,
 }: ModalProps) {
   const { panelRef, backdropRef } = useModalReveal(isOpen, variant);
+  useFocusTrap(panelRef, isOpen);
+  const titleId = React.useId();
 
   // Stop the page behind from scrolling (especially on iOS) while open.
   useEffect(() => {
@@ -87,7 +90,7 @@ export function Modal({
         ref={panelRef}
         role="dialog"
         aria-modal="true"
-        aria-label={title}
+        aria-labelledby={titleId}
         className={`flex flex-col bg-surface border-line shadow-popover ${
           right
             ? 'h-dvh w-full max-w-md border-l'
@@ -96,7 +99,7 @@ export function Modal({
       >
         <div className="flex items-start justify-between gap-4 px-5 pt-5 pb-4 border-b border-line">
           <div className="min-w-0">
-            <h2 className="text-base font-semibold font-sans tracking-normal text-fg">{title}</h2>
+            <h2 id={titleId} className="text-base font-semibold font-sans tracking-normal text-fg">{title}</h2>
             {description && <p className="mt-0.5 text-sm text-fg-muted">{description}</p>}
           </div>
           <button

@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Clock, FilePlus2, LayoutTemplate, Search, Star, Table2, Users } from 'lucide-react';
-import { TemplateGallery } from '@/components/workspace/templates/TemplateGallery';
+import { TemplateGallery } from '@/components/workspace/lazyDialogs';
 import { PageIcon } from '@/components/workspace/PageIcon';
 import { MyTasks } from './MyTasks';
 import { UpcomingEvents } from '@/components/workspace/integrations/UpcomingEvents';
@@ -66,7 +66,7 @@ export function WorkspaceHome() {
         <button type="button" className="btn btn-secondary" onClick={() => setTemplatesOpen(true)}>
           <LayoutTemplate className="h-4 w-4" /> Templates
         </button>
-        <TemplateGallery open={templatesOpen} onClose={() => setTemplatesOpen(false)} />
+        {templatesOpen && <TemplateGallery open onClose={() => setTemplatesOpen(false)} />}
         <button type="button" className="btn btn-secondary" onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: true }))}>
           <Search className="h-4 w-4" /> Search <span className="kbd ml-1">⌘K</span>
         </button>

@@ -18,10 +18,12 @@
 
   --color-fg: #e8eaef;
   --color-fg-muted: #969dae;
-  --color-fg-subtle: #6b7283;
+  /* #838a9c (was #6b7283): ≥ 4.5:1 on every surface incl. surface-3 (WCAG AA, Phase 4). */
+  --color-fg-subtle: #838a9c;
 
-  --color-accent: #3b82f6;
-  --color-accent-hover: #2f6fe0;
+  /* #2e70e3 / #2563eb (were #3b82f6 / #2f6fe0): white button text ≥ 4.5:1 (WCAG AA, Phase 4). */
+  --color-accent: #2e70e3;
+  --color-accent-hover: #2563eb;
   --color-accent-soft: rgba(59, 130, 246, 0.12);
   --color-accent-fg: #7cb0ff;
 
@@ -78,8 +80,15 @@
     @apply bg-accent text-white;
   }
 
+  /* Visible keyboard focus everywhere (WCAG 2.4.7). Buttons and fields draw their own ring. */
   :focus-visible {
-    @apply outline-hidden;
+    outline: 2px solid var(--color-accent-fg);
+    outline-offset: 2px;
+  }
+  .btn:focus-visible,
+  .input:focus-visible,
+  [contenteditable='true']:focus-visible {
+    outline: none;
   }
 
   ::-webkit-scrollbar {
@@ -289,4 +298,22 @@
   border-radius: 0.75rem;
   border: 1px solid rgba(59, 130, 246, 0.3);
   background: rgba(59, 130, 246, 0.08);
+}
+
+/* "Skip to content" link: hidden until focused with the keyboard. */
+.skip-link {
+  position: fixed;
+  left: 0.75rem;
+  top: 0.75rem;
+  z-index: 100;
+  transform: translateY(-200%);
+  border-radius: 0.5rem;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-line-strong);
+  padding: 0.5rem 0.875rem;
+  font-size: 0.875rem;
+  color: var(--color-fg);
+}
+.skip-link:focus {
+  transform: none;
 }

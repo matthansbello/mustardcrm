@@ -1,16 +1,21 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { ChevronRight, ExternalLink, Plug, Search, Settings } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
 import { AuditLog, NotificationSettings } from './SettingsSections';
+import { WorkspaceExportSection } from './WorkspaceExportSection';
 import { wsApi } from '@/lib/workspace/client/api';
 import { toast } from '@/lib/workspace/client/toast';
 import { useWorkspaceStore } from '@/lib/workspace/client/store';
 import { APP_NAME } from '@/lib/workspace/shared/config';
 import { bySortKey } from '@/lib/workspace/shared/sortKey';
 import type { WorkspaceRole } from '@/lib/workspace/shared/types';
+
+/** Settings → AI (admins), code-split: only admins ever load it. */
+const AiSettingsSection = dynamic(() => import('@/components/workspace/ai/AiSettingsSection').then((m) => m.AiSettingsSection), { ssr: false });
 
 const ROLE_LABEL: Record<WorkspaceRole, string> = { owner: 'Owner', admin: 'Admin', member: 'Member', guest: 'Guest' };
 const ROLE_BADGE: Record<WorkspaceRole, string> = { owner: 'badge-blue', admin: 'badge-blue', member: 'badge-neutral', guest: 'badge-amber' };
@@ -120,6 +125,8 @@ export function WorkspaceSettings() {
         </Link>
       </section>
 
+      {isAdmin && <AiSettingsSection />}
+      {isAdmin && <WorkspaceExportSection />}
       {isAdmin && <AuditLog />}
       {isAdmin && <RebuildTasks />}
     </div>

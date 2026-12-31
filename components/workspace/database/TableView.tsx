@@ -11,6 +11,7 @@ import { EditableValue, saveValue, isEditableProp } from './cells';
 import { AddPropertyMenu, PropertyHeaderMenu, PropertyTypeIcon } from './PropertyMenus';
 import { RowEditors } from './RowEditors';
 import { markEditing } from '@/lib/workspace/client/presence';
+import { useComputedStore } from '@/lib/workspace/client/computedStore';
 
 const ROW_H = 36;
 const SELECT_W = 36;
@@ -145,7 +146,7 @@ export function TableView({ database, view, rows, ctx, editable, workspaceId, on
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-lg border border-line" role="grid" aria-rowcount={rows.length + 1} aria-colcount={columns.length} ref={gridRef} onKeyDown={onGridKey}>
+      <div className="overflow-x-auto rounded-lg border border-line" role="grid" aria-label={view.name || database.title || 'Table'} aria-rowcount={rows.length + 1} aria-colcount={columns.length + 2} ref={gridRef} onKeyDown={onGridKey}>
         <div style={{ width: totalWidth, minWidth: '100%' }}>
           {/* Header */}
           <div role="row" className="grid border-b border-line bg-surface-2/60 text-[12px] text-fg-muted" style={{ gridTemplateColumns: template }}>
@@ -173,7 +174,7 @@ export function TableView({ database, view, rows, ctx, editable, workspaceId, on
                 />
               </div>
             ))}
-            <div className="flex items-center justify-center border-l border-line">
+            <div role="columnheader" aria-label={editable ? undefined : 'More'} className="flex items-center justify-center border-l border-line">
               {editable && (
                 <button type="button" aria-label="Add a property" onClick={(e) => setAddAnchor(e.currentTarget)} className="btn btn-ghost btn-icon btn-sm">
                   <Plus className="h-3.5 w-3.5" />
@@ -201,14 +202,17 @@ export function TableView({ database, view, rows, ctx, editable, workspaceId, on
                     ...(virtualizer ? { position: 'absolute', top: 0, left: 0, right: 0, height: ROW_H, transform: `translateY(${item.start - (virtualizer.options.scrollMargin || 0)}px)` } : {}),
                   }}
                 >
-                  <div className="flex items-center justify-center">
-                    <input type="checkbox" aria-label="Select row" checked={isSel} onChange={() => toggleRow(row.id)} className={isSel ? '' : 'opacity-0 group-hover:opacity-60'} />
+                  <div role="gridcell" className="flex items-center justify-center">
+                    <input type="checkbox" aria-label={`Select ${row.title || 'Untitled'}`} checked={isSel} onChange={() => toggleRow(row.id)} className={isSel ? '' : 'opacity-0 group-hover:opacity-60'} />
                   </div>
                   {columns.map((p, ci) => (
                     <div
                       key={p.id}
                       role="gridcell"
                       data-cell={`${item.index}:${ci}`}
+                      // Focusable for arrow-key navigation; the first cell is the grid's tab
+                      // stop for people who can't edit (editable cells are focusable themselves).
+                      tabIndex={!editable && item.index === 0 && ci === 0 ? 0 : -1}
                       className={`relative min-w-0 border-l border-line ${p.type === 'title' && database.subItems ? 'flex items-center' : ''}`}
                       style={p.type === 'title' && database.subItems ? { paddingLeft: entry.depth * 18 } : undefined}
                     >
@@ -241,25 +245,29 @@ export function TableView({ database, view, rows, ctx, editable, workspaceId, on
                       )}
                     </div>
                   ))}
-                  <div className="border-l border-line" />
+                  <div role="gridcell" className="border-l border-line" />
                 </div>
               );
             })}
           </div>
 
           {editable && (
-            <button type="button" onClick={onNewRow} className="flex h-9 w-full items-center gap-2 border-b border-line px-3 text-sm text-fg-subtle hover:bg-surface/70 hover:text-fg">
-              <Plus className="h-3.5 w-3.5" /> New
-            </button>
+            <div role="row">
+              <div role="gridcell" aria-colspan={columns.length + 2}>
+                <button type="button" onClick={onNewRow} className="flex h-9 w-full items-center gap-2 border-b border-line px-3 text-sm text-fg-subtle hover:bg-surface/70 hover:text-fg">
+                  <Plus className="h-3.5 w-3.5" /> New
+                </button>
+              </div>
+            </div>
           )}
 
           {/* Footer calculations */}
-          <div className="grid text-[12px] text-fg-subtle" style={{ gridTemplateColumns: template }}>
-            <div />
+          <div role="row" className="grid text-[12px] text-fg-subtle" style={{ gridTemplateColumns: template }}>
+            <div role="gridcell" />
             {columns.map((p) => (
               <CalculationCell key={p.id} prop={p} rows={rows} ctx={ctx} view={view} editable={editable} />
             ))}
-            <div />
+            <div role="gridcell" />
           </div>
         </div>
       </div>
@@ -270,14 +278,18 @@ export function TableView({ database, view, rows, ctx, editable, workspaceId, on
   );
 }
 
-function CalculationCell({ prop, rows, ctx, view, editable }: { prop: PropertyDef; rows: RowRecord[]; ctx: QueryContext; view: DatabaseView; editable: boolean }) {
+function CalculationCell({ prop: rawProp, rows, ctx, view, editable }: { prop: PropertyDef; rows: RowRecord[]; ctx: QueryContext; view: DatabaseView; editable: boolean }) {
+  // Rollups and formulas calculate as their result type (sum of a number formula, …).
+  const resultDef = useComputedStore((s) => (rawProp.type === 'rollup' || rawProp.type === 'formula' ? s.resultDefs[rawProp.id] : undefined));
+  const prop = resultDef && resultDef.type !== 'rollup' && resultDef.type !== 'formula' ? resultDef : rawProp;
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const calc: CalculationType = view.calculations?.[prop.id] || 'none';
   const result = useMemo(() => (calc === 'none' ? null : calculate(rows, prop, calc, ctx)), [calc, rows, prop, ctx]);
   return (
-    <>
+    <div role="gridcell" className="min-w-0">
       <button
         type="button"
+        aria-label={calc === 'none' ? `Calculate ${prop.name}` : undefined}
         disabled={!editable && calc === 'none'}
         onClick={(e) => editable && setAnchor(e.currentTarget)}
         className={`flex h-8 min-w-0 items-center justify-end gap-1 px-2 text-right hover:bg-surface/70 ${calc === 'none' ? 'opacity-0 hover:opacity-100' : ''}`}
@@ -305,7 +317,7 @@ function CalculationCell({ prop, rows, ctx, view, editable }: { prop: PropertyDe
           </MenuItem>
         ))}
       </Popover>
-    </>
+    </div>
   );
 }
 

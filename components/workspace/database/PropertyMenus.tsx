@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   ArrowDown,
   ArrowLeft,
@@ -8,10 +9,13 @@ import {
   ArrowUp,
   AtSign,
   ArrowUpRight,
+  Building2,
   Calendar,
   CheckSquare,
   Sigma,
+  SquareFunction,
   MousePointerClick,
+  Sparkles,
   CircleDot,
   Clock,
   EyeOff,
@@ -30,8 +34,9 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { MenuItem, MenuLabel, MenuSeparator, Popover } from '@/components/workspace/ui/Popover';
-import { ButtonPropertyEditor } from '@/components/workspace/automations/ButtonPropertyEditor';
-import { CalendarSyncSettings } from '@/components/workspace/integrations/CalendarSyncSettings';
+import { useAiStatus } from '@/lib/workspace/client/aiStatus';
+import { CrmLinkSettings } from './CrmLinkCell';
+import { openFormulaEditor } from './FormulaEditor';
 import { updateDatabase, updateView } from '@/lib/workspace/client/hooks';
 import { toast } from '@/lib/workspace/client/toast';
 import { wsApi } from '@/lib/workspace/client/api';
@@ -41,6 +46,12 @@ import { useWorkspaceStore } from '@/lib/workspace/client/store';
 import { COLORS, makeProperty, OPTION_DOT_CLASS, PROPERTY_TYPE_LABEL } from '@/lib/workspace/shared/properties';
 import { ROLLUP_LABEL, rollupAggregationsFor } from '@/lib/workspace/shared/relations';
 import { PHASE1_PROPERTY_TYPES, type Database, type DatabaseView, type PropertyDef, type PropertyType, type SelectOption } from '@/lib/workspace/shared/types';
+
+// Settings panes for automation buttons, Calendar sync and AI autofill load only when a
+// property menu shows them (keeps automations/Google/AI code off the page's first load).
+const ButtonPropertyEditor = dynamic(() => import('@/components/workspace/automations/ButtonPropertyEditor').then((m) => m.ButtonPropertyEditor), { ssr: false });
+const AiAutofillSettings = dynamic(() => import('@/components/workspace/ai/AiAutofillSettings').then((m) => m.AiAutofillSettings), { ssr: false });
+const CalendarSyncSettings = dynamic(() => import('@/components/workspace/integrations/CalendarSyncSettings').then((m) => m.CalendarSyncSettings), { ssr: false });
 
 export const PROPERTY_ICON: Partial<Record<PropertyType, LucideIcon>> = {
   title: Type,
@@ -63,11 +74,14 @@ export const PROPERTY_ICON: Partial<Record<PropertyType, LucideIcon>> = {
   unique_id: Tag,
   relation: ArrowUpRight,
   rollup: Sigma,
+  formula: SquareFunction,
   button: MousePointerClick,
+  crm_link: Building2,
+  ai_autofill: Sparkles,
 };
 
 /** Types in the "+ Add property" menu (Phase 1 types plus relation and rollup). */
-const ADDABLE_TYPES: PropertyType[] = [...PHASE1_PROPERTY_TYPES, 'relation', 'rollup', 'button'];
+const ADDABLE_TYPES: PropertyType[] = [...PHASE1_PROPERTY_TYPES, 'relation', 'rollup', 'formula', 'crm_link', 'button', 'ai_autofill'];
 
 export function PropertyTypeIcon({ type, className = 'h-3.5 w-3.5' }: { type: PropertyType; className?: string }) {
   const Icon = PROPERTY_ICON[type] || Text;
@@ -94,6 +108,7 @@ function convertProperty(prop: PropertyDef, type: PropertyType): PropertyDef {
 /** Add a new property and show it in the current view. */
 export function AddPropertyMenu({ anchor, onClose, database, view }: { anchor: HTMLElement | null; onClose: () => void; database: Database; view: DatabaseView | null }) {
   const [step, setStep] = useState<'type' | 'relation'>('type');
+  const aiAvailable = !!useAiStatus()?.available;
   const close = () => {
     setStep('type');
     onClose();
@@ -103,6 +118,11 @@ export function AddPropertyMenu({ anchor, onClose, database, view }: { anchor: H
   };
   const add = async (type: PropertyType) => {
     if (type === 'relation') return setStep('relation');
+    if (type === 'formula') {
+      // Created when the formula is saved in the editor.
+      close();
+      return openFormulaEditor({ databaseId: database.id, propertyId: null, view });
+    }
     close();
     const prop = makeProperty(type);
     await saveSchema(database, { ...database.properties, [prop.id]: prop }, [...database.propertyOrder, prop.id]);
@@ -113,7 +133,7 @@ export function AddPropertyMenu({ anchor, onClose, database, view }: { anchor: H
       {step === 'type' ? (
         <>
           <MenuLabel>Property type</MenuLabel>
-          {ADDABLE_TYPES.map((t) => (
+          {ADDABLE_TYPES.filter((t) => t !== 'ai_autofill' || aiAvailable).map((t) => (
             <MenuItem key={t} icon={PROPERTY_ICON[t]} onClick={() => void add(t)}>
               {PROPERTY_TYPE_LABEL[t]}
             </MenuItem>
@@ -454,6 +474,7 @@ export function PropertyHeaderMenu({
       )}
 
       {editable && prop.type === 'relation' && <RelationSettings database={database} prop={prop} />}
+      {editable && prop.type === 'crm_link' && <CrmLinkSettings prop={prop} onChange={(next) => void patch(next)} />}
       {prop.type === 'button' && (
         <div className="px-1 pb-1">
           <ButtonPropertyEditor
@@ -466,6 +487,19 @@ export function PropertyHeaderMenu({
         </div>
       )}
       {editable && prop.type === 'rollup' && <RollupSettings database={database} prop={prop} onChange={(next) => void patch(next)} />}
+      {prop.type === 'formula' && (
+        <MenuItem
+          icon={SquareFunction}
+          disabled={!editable}
+          onClick={() => {
+            onClose();
+            openFormulaEditor({ databaseId: database.id, propertyId: prop.id, view });
+          }}
+        >
+          Edit formula
+        </MenuItem>
+      )}
+      {prop.type === 'ai_autofill' && <AiAutofillSettings database={database} prop={prop} editable={editable} onChange={(next) => void patch(next)} />}
 
       {editable && prop.type === 'person' && (
         <label className="flex h-8 items-center gap-2 rounded-md px-2 text-[13px] text-fg-muted hover:bg-surface-3">

@@ -28,8 +28,17 @@ import { YDOC_FRAGMENT } from '@/lib/workspace/shared/config';
 import { workspaceSchema, type WorkspaceEditor } from './schema';
 import { ButtonBlockHostContext, buttonSlashItem } from './blocks/buttonBlock';
 import { driveEmbedSlashItem } from './blocks/driveEmbed';
+import { tabsSlashItem } from './blocks/tabsBlock';
+import { meetingNotesSlashItem } from './blocks/meetingNotesBlock';
 import { MUSTARD_THEME } from './theme';
 import { CommentMarkOnly } from './commentMark';
+import dynamic from 'next/dynamic';
+import { FormattingToolbarController } from '@blocknote/react';
+import { AiFormattingToolbar, aiSlashItems } from '@/components/workspace/ai/aiEditorBridge';
+import { useAiOnPage } from '@/lib/workspace/client/aiStatus';
+
+/** AI in the editor: menu, streaming and suggestions load only when AI is on for the page. */
+const AiEditorHost = dynamic(() => import('@/components/workspace/ai/AiEditorHost').then((m) => m.AiEditorHostWithParser), { ssr: false });
 
 
 
@@ -180,7 +189,9 @@ function BoundEditor({ pageId, workspaceId, editable, sync, onEditor, canComment
     return () => clearTimeout(t);
   }, [blockParam]);
 
-  const slashItems = async (query: string) => filterSuggestionItems([...customSlashItems(editor, { pageId, workspaceId, navigate: router.push }), ...getDefaultReactSlashMenuItems(editor)], query);
+  const aiOn = useAiOnPage(pageId) && editable;
+  const slashItems = async (query: string) =>
+    filterSuggestionItems([...(aiOn ? [...aiSlashItems(editor, { pageId }), meetingNotesSlashItem(editor)] : []), ...customSlashItems(editor, { pageId, workspaceId, navigate: router.push }), ...getDefaultReactSlashMenuItems(editor)], query);
   const mentionItems = async (query: string) => mentionSuggestions(editor, query);
 
   return (
@@ -190,6 +201,7 @@ function BoundEditor({ pageId, workspaceId, editable, sync, onEditor, canComment
       editable={editable}
       theme={MUSTARD_THEME}
       slashMenu={false}
+      formattingToolbar={false}
       className="ws-editor"
       // Keystrokes, not onChange: remote edits also fire onChange.
       onKeyDown={() => {
@@ -198,6 +210,8 @@ function BoundEditor({ pageId, workspaceId, editable, sync, onEditor, canComment
     >
       <SuggestionMenuController triggerCharacter="/" getItems={slashItems} />
       <SuggestionMenuController triggerCharacter="@" getItems={mentionItems} />
+      <FormattingToolbarController formattingToolbar={aiOn ? AiFormattingToolbar : undefined} />
+      {aiOn && <AiEditorHost editor={editor} pageId={pageId} />}
       {threadStore && commentsSidebarEl && createPortal(<ThreadsSidebar filter={commentsFilter || 'open'} sort="position" />, commentsSidebarEl)}
     </BlockNoteView>
     </ButtonBlockHostContext.Provider>
@@ -262,6 +276,7 @@ function customSlashItems(
     },
     buttonSlashItem(editor, group),
     driveEmbedSlashItem(editor, group),
+    tabsSlashItem(editor, group),
     ...linkedDatabaseItems(insert),
     {
       title: 'Callout',
@@ -294,7 +309,7 @@ function customSlashItems(
 function linkedDatabaseItems(insert: (block: { type: string; props?: Record<string, unknown> }) => unknown): DefaultReactSuggestionItem[] {
   const { pages } = useWorkspaceStore.getState();
   return Object.values(pages)
-    .filter((p) => p.isDatabaseContainer && p.containedDatabaseId && !p.deletedAt)
+    .filter((p) => p.isDatabaseContainer && p.containedDatabaseId && !p.deletedAt && !p.workspaceTemplateId)
     .slice(0, 30)
     .map((p) => ({
       title: `Linked view: ${p.title || 'Untitled'}`,
@@ -328,7 +343,7 @@ function mentionSuggestions(editor: WorkspaceEditor, query: string): DefaultReac
     .map<DefaultReactSuggestionItem>((m) => ({ title: m.displayName, subtext: m.email, group: 'People', onItemClick: () => insert('user', m.uid, m.displayName) }));
 
   const pageItems = Object.values(pages)
-    .filter((p) => !p.deletedAt && (p.title || 'untitled').toLowerCase().includes(q))
+    .filter((p) => !p.deletedAt && !p.workspaceTemplateId && (p.title || 'untitled').toLowerCase().includes(q))
     .slice(0, 8)
     .map<DefaultReactSuggestionItem>((p) => ({
       title: p.title || 'Untitled',

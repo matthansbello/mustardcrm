@@ -3,13 +3,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
-import { Archive, CornerDownLeft, Loader2, Search } from 'lucide-react';
+import { Archive, CornerDownLeft, Loader2, Search, Sparkles } from 'lucide-react';
 import { PageIcon } from './PageIcon';
 import { wsApi } from '@/lib/workspace/client/api';
 import { useRecents } from '@/lib/workspace/client/hooks';
 import { useWorkspaceStore } from '@/lib/workspace/client/store';
+import { useAiStatus } from '@/lib/workspace/client/aiStatus';
+import dynamic from 'next/dynamic';
 import { breadcrumb, pageHref } from '@/lib/workspace/client/tree';
 import type { PageIcon as PageIconValue } from '@/lib/workspace/shared/types';
+
+/** Smart search (Phase 4, §9.2.7), loaded only when used. */
+const AiSearchPanel = dynamic(() => import('./ai/AiSearchPanel').then((m) => m.AiSearchPanel), { ssr: false });
 
 interface Hit {
   id: string;
@@ -32,6 +37,8 @@ export function QuickFind({ open, onClose }: { open: boolean; onClose: () => voi
   const [remote, setRemote] = useState<Hit[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [active, setActive] = useState(0);
+  const aiAvailable = !!useAiStatus()?.available;
+  const [aiQuery, setAiQuery] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
@@ -40,6 +47,7 @@ export function QuickFind({ open, onClose }: { open: boolean; onClose: () => voi
     setQ('');
     setRemote(null);
     setActive(0);
+    setAiQuery(null);
     requestAnimationFrame(() => inputRef.current?.focus());
   }, [open]);
 
@@ -71,7 +79,7 @@ export function QuickFind({ open, onClose }: { open: boolean; onClose: () => voi
     const query = q.trim().toLowerCase();
     if (!query) return recents.map((r) => toHit(r.pageId)).filter((h): h is Hit => !!h);
     const local = Object.values(pages)
-      .filter((p) => !p.deletedAt && (includeArchived || !p.archivedAt) && (p.title || 'untitled').toLowerCase().includes(query))
+      .filter((p) => !p.deletedAt && !p.workspaceTemplateId && (includeArchived || !p.archivedAt) && (p.title || 'untitled').toLowerCase().includes(query))
       .sort((a, b) => Number(!(a.title || '').toLowerCase().startsWith(query)) - Number(!(b.title || '').toLowerCase().startsWith(query)))
       .slice(0, 8)
       .map((p) => toHit(p.id))
@@ -91,6 +99,13 @@ export function QuickFind({ open, onClose }: { open: boolean; onClose: () => voi
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    // ⌘↵ / Ctrl+↵: search with AI (natural-language query → database filter).
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && aiAvailable && q.trim().length >= 2) {
+      e.preventDefault();
+      setAiQuery(q.trim());
+      return;
+    }
+    if (aiQuery !== null && e.key !== 'Escape') return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setActive((i) => Math.min(i + 1, results.length - 1));
@@ -136,7 +151,21 @@ export function QuickFind({ open, onClose }: { open: boolean; onClose: () => voi
             <Archive className="h-3.5 w-3.5" /> Archived
           </button>
         </div>
-        <ul id="ws-quickfind-list" ref={listRef} role="listbox" className="max-h-[55vh] overflow-y-auto p-1.5">
+        {aiQuery !== null && <AiSearchPanel query={aiQuery} onBack={() => setAiQuery(null)} onClose={onClose} />}
+        {aiQuery === null && aiAvailable && q.trim().length >= 2 && (
+          <button
+            type="button"
+            onClick={() => setAiQuery(q.trim())}
+            className="flex w-full items-center gap-2.5 border-b border-line px-4 py-2 text-left text-[13px] text-fg-muted hover:bg-surface-2 hover:text-fg"
+          >
+            <Sparkles className="h-4 w-4 shrink-0 text-accent" />
+            <span className="min-w-0 flex-1 truncate">
+              Search with AI: <span className="text-fg">“{q.trim()}”</span>
+            </span>
+            <span className="kbd">⌘↵</span>
+          </button>
+        )}
+        <ul id="ws-quickfind-list" ref={listRef} role="listbox" className={`max-h-[55vh] overflow-y-auto p-1.5 ${aiQuery !== null ? 'hidden' : ''}`}>
           {!q.trim() && results.length > 0 && <li className="px-2.5 pb-1 pt-1.5 text-[11px] font-medium uppercase tracking-wider text-fg-subtle">Recent</li>}
           {results.map((hit, i) => (
             <li key={hit.id} id={`qf-${hit.id}`} role="option" aria-selected={i === active} data-index={i}>

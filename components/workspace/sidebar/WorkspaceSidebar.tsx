@@ -4,9 +4,12 @@ import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ArrowUpRight, Boxes, Contact, ChevronDown, Home, Inbox, FileInput, Keyboard, LayoutTemplate, Lock, Plus, Search, Settings, Table2, Trash2, X } from 'lucide-react';
-import { TemplateGallery } from '@/components/workspace/templates/TemplateGallery';
-import { ImportFromGoogle } from '@/components/workspace/integrations/ImportFromGoogle';
+// Code-split dialogs: mounted only while open.
+import { ImportFromGoogle, TemplateGallery } from '@/components/workspace/lazyDialogs';
+import { SidebarImportButton } from '@/components/workspace/import/SidebarImportButton';
+import { AiCreateSidebarButton } from '@/components/workspace/ai/AiEntryPoints';
 import { useUnreadCount } from '@/lib/workspace/client/collabHooks';
+import { AskAiNavButton } from '@/components/workspace/ai/AskAiNavButton';
 import { LogoMark } from '@/components/brand/Logo';
 import { Avatar } from '@/components/ui/Avatar';
 import { MenuItem, Popover, usePopover } from '@/components/workspace/ui/Popover';
@@ -108,6 +111,7 @@ export function WorkspaceSidebar({ open, onClose, onQuickFind, onShortcuts }: Pr
           Search
           <span className="kbd ml-auto">⌘K</span>
         </button>
+        <AskAiNavButton />
         <NavLink href={`/w/${wsId}`} icon={Home} label="Home" exact />
         <NavLink href={`/w/${wsId}/inbox`} icon={Inbox} label="Inbox" badge={unread} />
         <NavLink href={`/w/${wsId}/settings`} icon={Settings} label="Settings & members" />
@@ -117,7 +121,7 @@ export function WorkspaceSidebar({ open, onClose, onQuickFind, onShortcuts }: Pr
         <PageTreeDnd toggle={toggle}>
           {favoritePages.length > 0 && (
             <Section label="Favorites" collapsed={!!collapsed.fav} onToggle={() => setCollapsed((c) => ({ ...c, fav: !c.fav }))}>
-              <PageTree roots={favoritePages} expanded={expanded} toggle={toggle} onNavigate={onClose} static />
+              <PageTree roots={favoritePages} expanded={expanded} toggle={toggle} onNavigate={onClose} static label="Favorites" />
             </Section>
           )}
 
@@ -140,6 +144,7 @@ export function WorkspaceSidebar({ open, onClose, onQuickFind, onShortcuts }: Pr
                     toggle={toggle}
                     onNavigate={onClose}
                     emptyLabel={pagesLoaded ? 'No pages yet' : 'Loading…'}
+                    label={ts.name}
                   />
                 </Section>
               );
@@ -159,6 +164,7 @@ export function WorkspaceSidebar({ open, onClose, onQuickFind, onShortcuts }: Pr
               toggle={toggle}
               onNavigate={onClose}
               emptyLabel={pagesLoaded ? 'Only you can see pages here' : 'Loading…'}
+              label="Private"
             />
           </Section>
         </PageTreeDnd>
@@ -174,7 +180,8 @@ export function WorkspaceSidebar({ open, onClose, onQuickFind, onShortcuts }: Pr
           <LayoutTemplate className="h-4 w-4" strokeWidth={1.75} />
           Templates
         </button>
-        <TemplateGallery open={templatesOpen} onClose={() => setTemplatesOpen(false)} />
+        {templatesOpen && <TemplateGallery open onClose={() => setTemplatesOpen(false)} />}
+        <AiCreateSidebarButton onNavigate={onClose} />
         {member?.role !== 'guest' && (
           <button
             type="button"
@@ -185,7 +192,8 @@ export function WorkspaceSidebar({ open, onClose, onQuickFind, onShortcuts }: Pr
             Import from Google
           </button>
         )}
-        <ImportFromGoogle open={importOpen} onClose={() => setImportOpen(false)} />
+        {importOpen && <ImportFromGoogle open onClose={() => setImportOpen(false)} />}
+        <SidebarImportButton />
         <NavLink href={`/w/${wsId}/trash`} icon={Trash2} label="Trash" />
         {member?.role !== 'guest' && (
           <Link

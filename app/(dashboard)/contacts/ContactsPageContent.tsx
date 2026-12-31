@@ -54,7 +54,7 @@ export default function ContactsPageContent() {
   const [notice, setNotice] = useState<string | null>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
 
-  // Deep links: ?import=1, ?new=1, ?q=term (from the header search)
+  // Deep links: ?import=1, ?new=1, ?q=term (from the header search), ?contact=id
   useEffect(() => {
     if (searchParams?.get('import') === '1') setIsImportOpen(true);
     if (searchParams?.get('new') === '1') setIsAddOpen(true);
@@ -62,6 +62,9 @@ export default function ContactsPageContent() {
     if (q !== null && q !== undefined) setSearchTerm(q);
     const list = searchParams?.get('list');
     if (list) setListFilter(list);
+    // ?contact=id opens that contact (workspace crm_link "Open in CRM"); rules still decide visibility.
+    const contact = searchParams?.get('contact');
+    if (contact) setSelectedId(contact);
   }, [searchParams]);
 
   const clearDeepLink = () => {

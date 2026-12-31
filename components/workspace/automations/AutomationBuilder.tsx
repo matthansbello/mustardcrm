@@ -11,6 +11,7 @@ import { useWorkspaceStore } from '@/lib/workspace/client/store';
 import { nextCronRuns, validateCron } from '@/lib/workspace/core/automations/cron';
 import { PAGELESS_TRIGGERS, PAGE_ACTIONS } from '@/lib/workspace/core/automations/engine';
 import { DEFAULT_TIMEZONE } from '@/lib/workspace/shared/config';
+import { formulaQuerySchema } from '@/lib/workspace/shared/formula/apply';
 import type { Automation, AutomationAction, AutomationTrigger, Database, FilterCondition, FilterGroup, Page } from '@/lib/workspace/shared/types';
 import { ALL_ACTION_TYPES, ActionListEditor } from './ActionEditors';
 import { SCHEDULE_PRESETS, TIMEZONES, TRIGGER_LABEL } from './labels';
@@ -176,7 +177,7 @@ export function AutomationBuilder({
               {countConditions(draft.conditions) > 0 && <ConditionsPreview database={database} filter={draft.conditions} />}
             </div>
             <Popover open={conditionsPop.open} anchor={conditionsPop.anchor} onClose={conditionsPop.close}>
-              <FilterEditor filter={draft.conditions} schema={database.properties} order={database.propertyOrder} onChange={(conditions) => set({ conditions })} readOnly={!editable} />
+              <FilterEditor filter={draft.conditions} schema={formulaQuerySchema(database.properties)} order={database.propertyOrder} onChange={(conditions) => set({ conditions })} readOnly={!editable} />
             </Popover>
           </Section>
         )}
@@ -301,7 +302,7 @@ function TriggerEditor({ database, container, trigger, onChange }: { database: D
             <Popover open={conditionPop.open} anchor={conditionPop.anchor} onClose={conditionPop.close}>
               <FilterEditor
                 filter={conditionGroup}
-                schema={{ [prop.id]: prop }}
+                schema={{ [prop.id]: formulaQuerySchema(database.properties)[prop.id] ?? prop }}
                 order={[prop.id]}
                 onChange={(g) => onChange({ ...trigger, condition: (g?.children.find((c) => c.kind === 'condition') as FilterCondition | undefined) ?? null })}
               />

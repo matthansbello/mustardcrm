@@ -54,12 +54,13 @@ import { SheetsExportSettings } from '@/components/workspace/integrations/Sheets
 import { RowTemplatesMenu } from './RowTemplatesMenu';
 import { WorkItemSettings } from './WorkItemSettings';
 import { TableView } from './TableView';
+import { FormulaEditorHost } from './FormulaEditor';
 import { useDatabaseData } from './useDatabaseData';
-import { CalendarView } from './views/CalendarView';
-import { ChartView } from './views/ChartView';
-import { FormView } from './views/FormView';
-import { GalleryView } from './views/GalleryView';
-import { TimelineView } from './views/TimelineView';
+import { combineWithTempFilter, useAiTempFilterStore } from '@/lib/workspace/client/aiTempFilter';
+import { AiTempFilterBanner } from '@/components/workspace/ai/AiTempFilterBanner';
+import { AiGenerateRowsMenuItem } from '@/components/workspace/ai/AiEntryPoints';
+// Calendar, timeline, gallery, chart and form are code-split (loaded on first use).
+import { CalendarView, ChartView, FormView, GalleryView, TimelineView } from './views/lazy';
 import { VIEW_TYPES_WITH_SETTINGS, ViewSettings } from './views/ViewSettings';
 
 const VIEW_ICON: Record<ViewType, LucideIcon> = {
@@ -181,10 +182,13 @@ export function DatabaseView({
   const [tabMenu, setTabMenu] = useState<{ view: View; anchor: HTMLElement } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  // Smart search (Phase 4): a temporary AI filter on top of the view, never saved to it.
+  const aiTemp = useAiTempFilterStore((s) => (embedded ? undefined : s.byDatabase[databaseId]));
   const visibleRows = useMemo(() => {
     if (!database || !view) return [];
-    return runQuery({ rows, schema: querySchema, filter: view.filter, sorts: view.sorts, search, ctx });
-  }, [rows, database, view, search, ctx, querySchema]);
+    const { filter, sorts } = combineWithTempFilter(view.filter, view.sorts, aiTemp);
+    return runQuery({ rows, schema: querySchema, filter, sorts, search, ctx });
+  }, [rows, database, view, search, ctx, querySchema, aiTemp]);
 
   // A full-page database creates a default view server-side; repair one that has none
   // (e.g. its last view was deleted) so it always renders.
@@ -261,7 +265,8 @@ export function DatabaseView({
     setMoreAnchor(null);
     if (!database || !view) return;
     const columns = [database.titlePropertyId, ...view.visibleProperties.filter((id) => id !== database.titlePropertyId)]
-      .map((id) => database.properties[id])
+      // Query schema: rollups and formulas export as their computed values.
+      .map((id) => querySchema[id] ?? database.properties[id])
       .filter((p): p is PropertyDef => !!p);
     downloadCsv(`${database.title || 'Untitled'} - ${view.name}.csv`, rowsToCsv(visibleRows, columns, ctx));
   };
@@ -308,6 +313,7 @@ export function DatabaseView({
 
   return (
     <div className="ws-database not-prose" contentEditable={false} data-database-id={database.id}>
+      <FormulaEditorHost />
       {showTitle && (
         <div className="mb-1 flex items-center gap-2">
           {editable ? (
@@ -334,6 +340,7 @@ export function DatabaseView({
         </div>
       )}
 
+      {aiTemp && <AiTempFilterBanner databaseId={databaseId} filter={aiTemp} />}
       {/* Tabs + toolbar */}
       <div className="flex flex-wrap items-center gap-1 border-b border-line pb-1">
         <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto" role="tablist" aria-label="Views">
@@ -476,7 +483,7 @@ export function DatabaseView({
           <Popover open={!!filterAnchor} anchor={filterAnchor} onClose={() => setFilterAnchor(null)} align="end">
             <FilterEditor
               filter={view.filter}
-              schema={database.properties}
+              schema={querySchema}
               order={database.propertyOrder}
               readOnly={!editable}
               onChange={(filter) => void updateView(view.id, { filter }).catch((err) => toast.error(err))}
@@ -485,7 +492,7 @@ export function DatabaseView({
           <Popover open={!!sortAnchor} anchor={sortAnchor} onClose={() => setSortAnchor(null)} align="end">
             <SortEditor
               sorts={view.sorts}
-              schema={database.properties}
+              schema={querySchema}
               order={database.propertyOrder}
               readOnly={!editable}
               onChange={(sorts) => void updateView(view.id, { sorts }).catch((err) => toast.error(err))}
@@ -586,6 +593,7 @@ export function DatabaseView({
             <MenuItem icon={Download} onClick={exportCsv}>
               Export view as CSV
             </MenuItem>
+            {editable && <AiGenerateRowsMenuItem databaseId={databaseId} containerPageId={container?.id} onDone={() => setMoreAnchor(null)} />}
             {editable && (
               <MenuItem
                 icon={Upload}

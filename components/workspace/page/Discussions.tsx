@@ -7,7 +7,7 @@ import { MenuItem, Popover } from '@/components/workspace/ui/Popover';
 import { wsApi } from '@/lib/workspace/client/api';
 import { relativeTime } from '@/lib/workspace/client/format';
 import { selectMemberName, useWorkspaceStore } from '@/lib/workspace/client/store';
-import { mentionsIn } from '@/lib/workspace/client/threadStore';
+import { mentionsIn } from '@/lib/workspace/client/mentions';
 import { toast } from '@/lib/workspace/client/toast';
 import type { CommentThread, WsComment } from '@/lib/workspace/shared/types';
 

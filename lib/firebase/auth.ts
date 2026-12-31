@@ -239,6 +239,8 @@ export async function signOutUser(): Promise<void> {
   await firebaseSignOut(auth);
   document.cookie = '__mustard_auth=; path=/; max-age=0; SameSite=Lax';
   await fetch('/api/auth/session', { method: 'DELETE' }).catch(() => undefined);
+  // Workspace offline copies and local page caches belong to this person only (PWA).
+  await import('@/lib/workspace/client/offline').then((m) => m.clearOfflineData()).catch(() => undefined);
 }
 
 /**

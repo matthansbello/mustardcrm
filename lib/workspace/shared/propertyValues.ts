@@ -2,6 +2,7 @@
  * Coerce untrusted input (API bodies, CSV cells) into stored property values.
  */
 import { propertyOptions, READONLY_PROPERTY_TYPES } from './properties';
+import { sanitizeCrmLinkValue } from './crmLink';
 import type { DateValue, FileValue, PropertyDef, PropertyValue, ReminderSpec } from './types';
 
 const MAX_TEXT = 10_000;
@@ -60,6 +61,9 @@ export function sanitizeValue(prop: PropertyDef, raw: unknown): PropertyValue | 
         .filter((id): id is string => !!id);
       return [...new Set(ids)];
     }
+    case 'crm_link':
+      // Record ids only: never names or emails (see shared/crmLink.ts).
+      return sanitizeCrmLinkValue(raw);
     case 'person':
     case 'relation': {
       const items = Array.isArray(raw) ? raw : [raw];

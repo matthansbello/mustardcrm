@@ -30,6 +30,7 @@ export const PROPERTY_TYPE_LABEL: Record<PropertyType, string> = {
   unique_id: 'ID',
   crm_link: 'CRM record',
   button: 'Button',
+  ai_autofill: 'AI autofill',
 };
 
 /** Types whose value is computed from page metadata and can't be edited in a cell. */
@@ -42,6 +43,8 @@ export const READONLY_PROPERTY_TYPES = new Set<PropertyType>([
   'formula',
   'rollup',
   'button',
+  // Filled by AI on the server (Generate / Regenerate in the cell), not typed in.
+  'ai_autofill',
 ]);
 
 export function option(name: string, color: Color): SelectOption {
@@ -90,6 +93,8 @@ export function makeProperty(type: PropertyType, name?: string): PropertyDef {
       return { id, name: label, type, crmCollection: 'contacts' };
     case 'button':
       return { id, name: label, type, label: 'Run', actions: [] };
+    case 'ai_autofill':
+      return { id, name: label, type, task: 'summary', sourcePropertyIds: [], includePageContent: true, autoUpdate: true };
     default:
       return { id, name: label, type } as PropertyDef;
   }

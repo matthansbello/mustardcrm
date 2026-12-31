@@ -113,7 +113,7 @@ export async function teamspaceAction(ctx: WsContext, teamspaceId: string, input
       assertOwner(ctx, ts);
       if (isGeneral(ts) && input.visibility && input.visibility !== 'open') throw new HttpError(400, 'The General teamspace is always open.', 'bad_request');
       const patch: Partial<Teamspace> = {};
-      for (const key of ['name', 'icon', 'description', 'visibility', 'defaultPageRole'] as const) {
+      for (const key of ['name', 'icon', 'description', 'visibility', 'defaultPageRole', 'aiEnabled'] as const) {
         if (input[key] !== undefined) (patch as Record<string, unknown>)[key] = input[key];
       }
       await tsCol(ctx).doc(ts.id).update({ ...patch, updatedAt: nowIso(), updatedBy: ctx.uid });

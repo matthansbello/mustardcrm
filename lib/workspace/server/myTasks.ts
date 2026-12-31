@@ -23,7 +23,7 @@ export async function listMyTasks(ctx: WsContext): Promise<{ tasks: MyTask[]; tr
     .get();
   const rows = snap.docs
     .map((d) => ({ ...(d.data() as Page), id: d.id }))
-    .filter((p) => p.databaseId && !p.isTemplate && !p.archivedAt && canView(p, ctx.principals));
+    .filter((p) => p.databaseId && !p.isTemplate && !p.archivedAt && !p.workspaceTemplateId && canView(p, ctx.principals));
 
   const dbIds = [...new Set(rows.map((r) => r.databaseId as string))];
   const titles = new Map<string, string>();

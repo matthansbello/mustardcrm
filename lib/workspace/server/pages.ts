@@ -1,5 +1,6 @@
 import { purgePageTree } from '@/lib/workspace/core/purge';
 import 'server-only';
+import { createAiAccessChecker } from '@/lib/workspace/core/ai/access';
 import { FieldValue, type DocumentReference, type Firestore, type WriteBatch } from 'firebase-admin/firestore';
 import type { Storage } from 'firebase-admin/storage';
 import { COLLECTIONS, ydocSnapshotPath, uploadFolder } from '@/lib/workspace/shared/config';
@@ -710,13 +711,24 @@ export async function purgeTree(db: Firestore, storage: Storage, page: Page): Pr
  * Duplicate a page and everything below it (sub-pages, full-page databases with their
  * rows and views). Content snapshots are copied in Storage. Returns the new root page.
  */
-export async function duplicatePage(ctx: WsContext, pageId: string): Promise<Page> {
+export interface DuplicateOptions {
+  /** Where the copy goes (default: next to the original). The caller needs edit access there. */
+  parent?: ParentRef;
+  /**
+   * Save the copy as a workspace template (Phase 4): a workspace-level tree every member can
+   * view and the saver fully owns, hidden from the sidebar and search (workspaceTemplates.ts).
+   */
+  asTemplate?: { description: string };
+}
+
+export async function duplicatePage(ctx: WsContext, pageId: string, opts: DuplicateOptions = {}): Promise<Page> {
   const source = await loadPage(ctx, pageId);
   assertCanView(ctx, source);
   if (source.deletedAt) throw new HttpError(409, 'Restore the page before duplicating it.', 'trashed');
+  const fromTemplate = !!source.workspaceTemplateId;
 
   // The copy goes next to the original, so the caller needs edit access to that parent.
-  const parent: ParentRef = source.databaseId
+  const parent: ParentRef = opts.asTemplate ? { type: 'private' } : opts.parent ? opts.parent : source.databaseId
     ? { type: 'database', id: source.databaseId }
     : source.parentType === 'page' && source.parentId
       ? { type: 'page', id: source.parentId }
@@ -725,7 +737,11 @@ export async function duplicatePage(ctx: WsContext, pageId: string): Promise<Pag
         : { type: 'private' };
   const placement = await resolvePlacement(ctx, parent);
 
-  const descendants = (await loadDescendants(ctx.db, source.id)).filter((d) => !d.deletedAt);
+  // Never copy sub-pages the caller can't view (or anything below them): a copy would hand
+  // their content to the caller and, for templates, to every member.
+  const allDescendants = (await loadDescendants(ctx.db, source.id)).filter((d) => !d.deletedAt);
+  const hidden = new Set(allDescendants.filter((d) => !canView(d, ctx.principals)).map((d) => d.id));
+  const descendants = allDescendants.filter((d) => !hidden.has(d.id) && !d.ancestorIds.some((a) => hidden.has(a)));
   const idMap = new Map<string, string>([[source.id, newId()]]);
   for (const d of descendants) idMap.set(d.id, newId());
 
@@ -743,16 +759,35 @@ export async function duplicatePage(ctx: WsContext, pageId: string): Promise<Pag
   const writer = new BatchWriter(ctx.db);
 
   const isRoot = placement.rootPermissions !== null;
-  const rootExplicit = isRoot ? placement.rootPermissions! : source.explicitPermissions || [];
-  const rootInherit = !isRoot && source.inheritPermissions !== false;
+  const templateRoot: Permission[] = [
+    { principal: ctx.uid, role: 'full_access' },
+    { principal: memberToken(ctx.workspaceId), role: 'can_view' },
+  ];
+  // A copy placed somewhere new (or made from a template) inherits there instead of carrying
+  // the source's grants, like a moved page does.
+  const rootExplicit = opts.asTemplate
+    ? templateRoot
+    : isRoot
+      ? placement.rootPermissions!
+      : opts.parent || fromTemplate
+        ? []
+        : source.explicitPermissions || [];
+  const rootInherit = !isRoot && (opts.parent || fromTemplate ? true : source.inheritPermissions !== false);
   const rootAcl = aclFields(rootExplicit, rootInherit, placement.parentAcl);
+  // "AI excluded" inherited from above the source would be lost once the copy lives elsewhere,
+  // so the copy carries it explicitly.
+  const aiExcluded = source.aiExcluded === true || (await createAiAccessChecker(ctx.db, null).check(source)) === 'excluded';
 
   const copyRoot: Page = {
     ...source,
     id: mapId(source.id),
     ydocRef: mapId(source.id),
-    title: source.title ? `${source.title} (copy)` : '',
-    sortKey: keyBetween(source.sortKey, null),
+    title: opts.asTemplate || fromTemplate ? source.title : source.title ? `${source.title} (copy)` : '',
+    sortKey: opts.asTemplate ? keyAfter(null) : opts.parent ? keyAfter(await placement.siblingKeys()) : keyBetween(source.sortKey, null),
+    teamspaceId: placement.teamspaceId,
+    parentType: placement.parentType,
+    parentId: placement.parentId,
+    databaseId: placement.databaseId,
     ancestorIds: placement.ancestorIds,
     containedDatabaseId: source.containedDatabaseId ? dbMap.get(source.containedDatabaseId) ?? null : null,
     explicitPermissions: rootExplicit,
@@ -761,6 +796,9 @@ export async function duplicatePage(ctx: WsContext, pageId: string): Promise<Pag
     publicShare: { enabled: false, allowDuplicate: false, indexable: false },
     locked: false,
     archivedAt: null,
+    ...(aiExcluded ? { aiExcluded: true } : {}),
+    workspaceTemplateId: opts.asTemplate ? mapId(source.id) : null,
+    workspaceTemplate: opts.asTemplate ? { description: opts.asTemplate.description, savedBy: ctx.uid, savedAt: now } : null,
     linkedPageIds: source.linkedPageIds || [],
     createdAt: now,
     createdBy: ctx.uid,
@@ -778,9 +816,16 @@ export async function duplicatePage(ctx: WsContext, pageId: string): Promise<Pag
   descendants.sort((a, b) => a.ancestorIds.length - b.ancestorIds.length);
   for (const d of descendants) {
     const ancestorIds = [...copyRoot.ancestorIds, copyRoot.id, ...d.ancestorIds.slice(d.ancestorIds.indexOf(source.id) + 1).map(mapId)];
-    const acl = computeAcl(d.explicitPermissions || [], d.inheritPermissions !== false, aclById.get(ancestorIds[ancestorIds.length - 1]) ?? null);
+    // Copies made into or from a template, or placed somewhere new, inherit from their new
+    // parent instead of carrying the source's direct grants (which could reach a guest).
+    const resetGrants = !!opts.asTemplate || fromTemplate || !!opts.parent;
+    const explicit = resetGrants ? [] : d.explicitPermissions || [];
+    const inherit = resetGrants ? true : d.inheritPermissions !== false;
+    const acl = computeAcl(explicit, inherit, aclById.get(ancestorIds[ancestorIds.length - 1]) ?? null);
     const copy: Page = {
       ...d,
+      explicitPermissions: explicit,
+      inheritPermissions: inherit,
       id: mapId(d.id),
       ydocRef: mapId(d.id),
       teamspaceId: copyRoot.teamspaceId,
@@ -791,6 +836,7 @@ export async function duplicatePage(ctx: WsContext, pageId: string): Promise<Pag
       acl,
       ...flattenAcl(acl),
       publicShare: { enabled: false, allowDuplicate: false, indexable: false },
+      workspaceTemplateId: opts.asTemplate ? copyRoot.id : null,
       createdAt: now,
       createdBy: ctx.uid,
       updatedAt: now,

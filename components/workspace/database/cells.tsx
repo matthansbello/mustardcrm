@@ -2,10 +2,14 @@
 
 import React, { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { ArrowUpRight, Bell, Check, ExternalLink, FileIcon, Loader2, Plus, Trash2, Upload, X } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
 import { Popover } from '@/components/workspace/ui/Popover';
-import { ButtonCell } from '@/components/workspace/automations/ButtonCell';
+import { AiAutofillCell } from '@/components/workspace/ai/AiAutofillCell';
+import { aiAutofillResultDef } from '@/lib/workspace/shared/aiAutofill';
+import { FormulaValueView } from './FormulaCell';
+import { CrmLinkEditor, CrmLinkValue } from './CrmLinkCell';
 import { setRowProperty, updateDatabase, updatePage } from '@/lib/workspace/client/hooks';
 import { useWorkspaceStore } from '@/lib/workspace/client/store';
 import { toast } from '@/lib/workspace/client/toast';
@@ -28,6 +32,9 @@ import {
   type QueryContext,
 } from '@/lib/workspace/shared/query';
 import type { Database, DateValue, PropertyDef, PropertyValue, ReminderSpec, RowRecord, SelectOption } from '@/lib/workspace/shared/types';
+
+// Automation buttons (and the automation engine labels they pull in) load with the first button cell.
+const ButtonCell = dynamic(() => import('@/components/workspace/automations/ButtonCell').then((m) => m.ButtonCell), { ssr: false });
 
 // ---------------------------------------------------------------------------
 // Display
@@ -167,8 +174,14 @@ export function PropertyValueView({ row, prop, ctx, wrap }: { row: RowRecord; pr
     }
     case 'relation':
       return <RelationValue ids={asStringArray(value)} cls={cls} />;
+    case 'crm_link':
+      return <CrmLinkValue prop={prop} value={value} wrap={wrap} />;
+    case 'ai_autofill':
+      return <PropertyValueView row={row} prop={aiAutofillResultDef(prop)} ctx={ctx} wrap={wrap} />;
     case 'rollup':
       return <RollupValue row={row} prop={prop} ctx={ctx} wrap={wrap} />;
+    case 'formula':
+      return <FormulaValueView row={row} prop={prop} ctx={ctx} wrap={wrap} />;
     case 'files':
       return (
         <span className={cls}>
@@ -314,6 +327,8 @@ export function PropertyEditor({ row, prop, database, workspaceId, onDone }: Edi
       return <FilesEditor row={row} prop={prop} workspaceId={workspaceId} />;
     case 'relation':
       return <RelationEditor row={row} prop={prop} />;
+    case 'crm_link':
+      return <CrmLinkEditor row={row} prop={prop} onSave={(v) => void saveValue(row, prop, v)} />;
     default:
       return <p className="px-2 py-1.5 text-[13px] text-fg-subtle">This value is set automatically.</p>;
   }
@@ -746,7 +761,18 @@ export function EditableValue({
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const canEdit = editable && isEditableProp(prop);
   const value = getRowValue(row, prop);
-  const empty = value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0);
+  // Formulas always render their own view (errors and "Add a formula" included).
+  const empty = prop.type !== 'formula' && (value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0));
+
+  if (prop.type === 'ai_autofill') {
+    return (
+      <div className={`flex min-h-8 min-w-0 items-center px-2 ${className}`}>
+        <AiAutofillCell row={row} prop={prop} editable={editable} empty={empty}>
+          <PropertyValueView row={row} prop={prop} ctx={ctx} wrap={wrap} />
+        </AiAutofillCell>
+      </div>
+    );
+  }
 
   if (prop.type === 'button') {
     return (

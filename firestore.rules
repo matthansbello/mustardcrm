@@ -512,5 +512,40 @@ service cloud.firestore {
     match /ws_ai_usage/{docId} {
       allow read, write: if false;
     }
+
+    // --- Phase 4: AI -----------------------------------------------------------
+    // Page chunks + embeddings for Ask the workspace. Only the server reads them, and it
+    // re-checks the live page's access before any chunk is used (ADR-027).
+    match /ws_embeddings/{chunkId} {
+      allow read, write: if false;
+    }
+    // Ask / agent conversations are private to their owner. Queries must filter on
+    // workspaceId and uid. Written by the server only.
+    match /ws_ai_chats/{chatId} {
+      allow get, list: if isAuthenticated()
+        && resource.data.uid == request.auth.uid
+        && wsIsMember(resource.data.workspaceId);
+      allow write: if false;
+    }
+    // Progress of long AI jobs (Fill all rows, meeting transcription), for the person who
+    // started them. Queries must filter on workspaceId and createdBy.
+    match /ws_ai_jobs/{jobId} {
+      allow get, list: if isAuthenticated()
+        && resource.data.createdBy == request.auth.uid
+        && wsIsMember(resource.data.workspaceId);
+      allow write: if false;
+    }
+    // Workspace export ZIPs: downloaded through the server (admins only).
+    match /ws_exports/{exportId} {
+      allow read, write: if false;
+    }
+    // Search-index state / debounce queue and workspace-agent proposals (with undo data):
+    // server only. The agent panel reads proposals through /api/ws/ai/agent/actions.
+    match /ws_ai_index/{pageId} {
+      allow read, write: if false;
+    }
+    match /ws_ai_actions/{actionId} {
+      allow read, write: if false;
+    }
   }
 }

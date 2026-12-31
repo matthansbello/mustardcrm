@@ -14,6 +14,8 @@ import { EMBED_HOST_ALLOWLIST } from '@/lib/workspace/shared/config';
 /** Database views are heavy: load them only when a page actually contains one. */
 import { ButtonBlock } from './blocks/buttonBlock';
 import { DriveEmbed } from './blocks/driveEmbed';
+import { TabPanelBlock, TabsBlock } from './blocks/tabsBlock';
+import { MeetingNotesBlock } from './blocks/meetingNotesBlock';
 
 const DatabaseBlockView = dynamic(() => import('@/components/workspace/database/DatabaseView').then((m) => m.DatabaseView), {
   ssr: false,
@@ -362,6 +364,9 @@ export const workspaceSchema = BlockNoteSchema.create({
     database: DatabaseBlock(),
     button: ButtonBlock(),
     driveEmbed: DriveEmbed(),
+    tabs: TabsBlock(),
+    tabPanel: TabPanelBlock(),
+    meetingNotes: MeetingNotesBlock(),
   },
   inlineContentSpecs: {
     ...defaultInlineContentSpecs,

@@ -18,6 +18,9 @@ import { canEdit, canView } from '../../shared/permissions';
 import { makeContext, type QueryContext } from '../../shared/query/context';
 import { calendarDay, dayFromIndex, dayIndex, dayOfInstant, hasTime, safeTimeZone } from '../../shared/query/dates';
 import { matchesFilter } from '../../shared/query/filter';
+import type { Schema } from '../../shared/query/context';
+import { cachedFormulaRow, formulaQuerySchema } from '../../shared/formula/apply';
+import { conditionRowView, rowRecordOfPage } from '../formulas';
 import { asDateStart, asStringArray, getRowValue, valueToText } from '../../shared/query/values';
 import {
   MAX_AUTOMATION_DEPTH,
@@ -29,6 +32,7 @@ import {
   type DateValue,
   type FilterGroup,
   type Page,
+  type RowRecord,
 } from '../../shared/types';
 import type { IntegrationPorts } from '../ports';
 import { nextCronRun, nextDailyRun } from './cron';
@@ -132,8 +136,21 @@ function valueOf(page: Page, database: Database, propertyId: string): unknown {
   return getRowValue(toRowRecord(page), prop);
 }
 
-/** Does `automation`'s trigger fire for `event`? (Conditions are checked separately.) */
-export function triggerMatches(automation: Automation, event: TriggerEvent, database: Database, ctx: QueryContext): boolean {
+/** Rows before/after a write with formulas (and rollups) evaluated, from `conditionRowView`. */
+export interface ComputedRowViews {
+  before: RowRecord;
+  after: RowRecord;
+  schema: Schema;
+}
+
+/** Formula and rollup properties have no stored value: triggers on them compare computed views. */
+const isComputedProp = (type: string | undefined) => type === 'formula' || type === 'rollup';
+
+/**
+ * Does `automation`'s trigger fire for `event`? (Conditions are checked separately.)
+ * `views` (see dispatchEvent) lets "property edited" triggers watch formulas and rollups.
+ */
+export function triggerMatches(automation: Automation, event: TriggerEvent, database: Database, ctx: QueryContext, views?: ComputedRowViews | null): boolean {
   const trigger = automation.trigger;
   if (trigger.type !== event.type || automation.databaseId !== event.databaseId) return false;
   switch (trigger.type) {
@@ -141,6 +158,14 @@ export function triggerMatches(automation: Automation, event: TriggerEvent, data
       if (!event.page || !event.before) return false;
       const prop = database.properties[trigger.propertyId];
       if (!prop) return false;
+      if (isComputedProp(prop.type)) {
+        if (!views) return false;
+        const def = views.schema[trigger.propertyId] ?? prop;
+        if (JSON.stringify(getRowValue(views.before, def) ?? null) === JSON.stringify(getRowValue(views.after, def) ?? null)) return false;
+        if (!trigger.condition) return true;
+        const group: FilterGroup = { kind: 'group', id: 'trigger', conjunction: 'and', children: [{ ...trigger.condition, propertyId: trigger.propertyId }] };
+        return matchesFilter(views.after, group, views.schema, ctx);
+      }
       const a = JSON.stringify(valueOf(event.before, database, trigger.propertyId) ?? null);
       const b = JSON.stringify(valueOf(event.page, database, trigger.propertyId) ?? null);
       if (a === b) return false;
@@ -296,8 +321,13 @@ async function executeAction(state: RunState, action: AutomationAction): Promise
     case 'edit_pages': {
       const target = await loadTarget(state, action.databaseId);
       const ctx = makeContext({ currentUserId: state.actorUid || '', now: state.now, timezone: state.timezone });
+      // Formulas filter on their server-cached values (computed.formulas).
+      const targetSchema = formulaQuerySchema(target.database.properties);
       const rows = (await store.listRows(target.database.id, MAX_ROWS_SCANNED)).filter(
-        (row) => !row.archivedAt && matchesFilter(toRowRecord(row), action.filter, target.database.properties, ctx) && ownersCanEdit(state.owners, row)
+        (row) =>
+          !row.archivedAt &&
+          matchesFilter(cachedFormulaRow(rowRecordOfPage(row), target.database.properties, targetSchema), action.filter, targetSchema, ctx) &&
+          ownersCanEdit(state.owners, row)
       );
       for (const row of rows.slice(0, MAX_EDIT_PAGES)) {
         const fresh = state.page && row.id === state.page.id ? state.page : row;
@@ -553,7 +583,9 @@ export async function runAutomation(deps: EngineDeps, automation: Automation, ev
     const actorUid = event.actorId && !isAutomationActor(event.actorId) ? event.actorId : null;
     if (page && automation.conditions) {
       const ctx = makeContext({ currentUserId: actorUid || '', now: deps.now?.() ?? new Date(), timezone });
-      if (!matchesFilter(toRowRecord(page), automation.conditions, database.properties, ctx)) {
+      // Formulas (and rollups) in conditions are evaluated fresh for this row.
+      const view = await conditionRowView(store, database, page, { timezone, now: ctx.now, filter: automation.conditions });
+      if (!matchesFilter(view.row, automation.conditions, view.schema, ctx)) {
         if (!opts.logConditionSkips) return null;
         return finish('skipped', 'The row didn’t match the automation’s conditions.');
       }
@@ -587,9 +619,19 @@ export async function dispatchEvent(deps: EngineDeps, automations: Automation[],
   if (!database) return [];
   const timezone = await deps.store.getWorkspaceTimezone(event.workspaceId);
   const ctx = makeContext({ currentUserId: event.actorId && !isAutomationActor(event.actorId) ? event.actorId : '', now: deps.now?.() ?? new Date(), timezone });
+  // "Property edited" on a formula/rollup: compare the computed values before and after.
+  const watched = candidates
+    .map((a) => (a.trigger.type === 'property_edited' ? a.trigger.propertyId : null))
+    .filter((id): id is string => !!id && isComputedProp(database.properties[id]?.type));
+  let views: ComputedRowViews | null = null;
+  if (watched.length && event.page && event.before) {
+    const opts2 = { timezone, now: ctx.now, propertyIds: watched };
+    const [before, after] = await Promise.all([conditionRowView(deps.store, database, event.before, opts2), conditionRowView(deps.store, database, event.page, opts2)]);
+    views = { before: before.row, after: after.row, schema: after.schema };
+  }
   const runs: AutomationRunRecord[] = [];
   for (const automation of candidates) {
-    if (!triggerMatches(automation, event, database, ctx)) continue;
+    if (!triggerMatches(automation, event, database, ctx, views)) continue;
     let runOpts = opts;
     if (opts.dedupeKey) {
       const runId = `${opts.dedupeKey}_${automation.id}`.replace(/[^A-Za-z0-9_-]/g, '_').slice(-128);

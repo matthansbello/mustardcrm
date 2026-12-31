@@ -8,6 +8,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { COLLECTIONS, DEFAULT_TIMEZONE } from '../../shared/config';
 import { canView, principalsFor } from '../../shared/permissions';
 import { makeContext, runQuery } from '../../shared/query';
+import { cachedFormulaRow, formulaQuerySchema, withCachedFormulas } from '../../shared/formula/apply';
 import { safeTimeZone } from '../../shared/query/dates';
 import type { Database, DatabaseView, Page, RowRecord, WorkspaceMember } from '../../shared/types';
 import { rowUrl } from './calendarSync';
@@ -76,10 +77,12 @@ export async function runSheetsExport(db: Firestore, record: SheetsExportRecord,
 
     const rowsSnap = await db.collection(COLLECTIONS.pages).where('databaseId', '==', database.id).limit(MAX_EXPORT_ROWS + 500).get();
     const pages = rowsSnap.docs.map((d) => d.data() as Page).filter((p) => !p.deletedAt && !p.isTemplate);
+    // Formula columns export the server-cached values (computed.formulas).
+    const querySchema = formulaQuerySchema(database.properties);
     const rows: RowRecord[] = pages.map((p) => ({
       id: p.id,
       title: p.title,
-      properties: p.properties || {},
+      properties: withCachedFormulas(p.properties, p.computed),
       createdAt: p.createdAt,
       createdBy: p.createdBy,
       lastEditedAt: p.lastEditedAt,
@@ -98,10 +101,11 @@ export async function runSheetsExport(db: Firestore, record: SheetsExportRecord,
     const timezone = safeTimeZone((wsSnap.get('settings.timezone') as string | undefined) || DEFAULT_TIMEZONE);
     const ctx = makeContext({ currentUserId: record.ownerUid, timezone, userName: (u) => names.get(u) || 'Former member', pageTitle: (id) => titles.get(id) });
 
-    const ordered = runQuery({ rows, schema: database.properties, filter: view.filter, sorts: view.sorts, ctx }).slice(0, MAX_EXPORT_ROWS);
+    const queryRows = rows.map((r) => cachedFormulaRow(r, database.properties, querySchema));
+    const ordered = runQuery({ rows: queryRows, schema: querySchema, filter: view.filter, sorts: view.sorts, ctx }).slice(0, MAX_EXPORT_ROWS);
     const visible = (view.visibleProperties?.length ? view.visibleProperties : database.propertyOrder).filter((id) => database.properties[id]);
     const columns = [database.titlePropertyId, ...visible.filter((id) => id !== database.titlePropertyId)];
-    const values = rowsForSheet(ordered, database.properties, columns, ctx);
+    const values = rowsForSheet(ordered, querySchema, columns, ctx);
     values[0].push('Link');
     ordered.forEach((r, i) => values[i + 1].push(rowUrl(appUrl, record.workspaceId, r.id)));
 

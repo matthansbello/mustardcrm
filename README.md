@@ -116,7 +116,7 @@ Remove it once `jwks-rsa`/firebase-admin stop depending on an ESM-only `jose`.
 
 ## Mustard Workspace (docs, wikis and project databases)
 
-A workspace for MustardHQ that works like Notion: nested pages, a block editor, and databases with table, board, list, calendar, timeline, gallery, chart and form views. It shares this app, its sign-in and its Firebase project with the CRM. The spec is `notionprd.md`; what's built is in `docs/phase-1-report.md`, `docs/phase-2-report.md` and `docs/phase-3-report.md`.
+A workspace for MustardHQ that works like Notion: nested pages, a block editor, and databases with table, board, list, calendar, timeline, gallery, chart and form views. It shares this app, its sign-in and its Firebase project with the CRM. The spec is `notionprd.md`; what's built is in `docs/phase-1-report.md` to `docs/phase-4-report.md`.
 
 - **Open it:** `/` and sign-in land here. It's also **Docs & Workspace** at the top of the CRM sidebar, or `/workspace`, which redirects to `/w/{workspaceId}`.
 - **Members:** everyone on the CRM team. CRM admins are workspace admins. Manage people in **Team** (see `docs/crm-integration.md`).
@@ -132,8 +132,17 @@ A workspace for MustardHQ that works like Notion: nested pages, a block editor, 
 - **Rules and indexes** for the workspace are added after the CRM's in `firestore.rules`, `storage.rules` and `firestore.indexes.json`. Never edit the CRM blocks from workspace work.
 - **Collaboration (Phase 2):** comments, inbox, presence, version history, publish to web, teamspaces. Live co-editing and cursors need the optional collab server in `collab/` (`docs/runbooks/collab-server.md`); without it pages save through the API.
 - **Work management (Phase 3):** relations and rollups, sub-items and dependencies, row templates (with repeats), seven project templates, My Tasks on Home, reminders, dashboards (pages of linked views), automations and buttons, and Google integrations (Calendar sync, Drive, Docs/Sheets import and export, Gmail, Google Chat). Google needs setup first: `docs/runbooks/google-integrations.md`.
+- **Formulas, AI and polish (Phase 4):**
+  - formulas with an editor, usable in filters, sorts and automations;
+  - AI: writing help in the editor, generating pages, databases, rows and formulas, AI autofill properties, smart search, Ask the workspace (answers with citations), a workspace agent that asks before every write, and meeting notes;
+  - import (Markdown, Notion ZIP) and export (Markdown, HTML, print to PDF, workspace ZIP for admins);
+  - save as template, presentation mode, a tabs block, archive;
+  - CRM record links that follow the CRM's contact visibility;
+  - offline reading of recent pages.
+
+  AI needs `GEMINI_API_KEY` and an admin turning it on in Settings → AI. Without a key, `WS_AI_FAKE=1` runs a fake model for local development.
 - **Functions:** a separate codebase, bundled with esbuild so it shares `lib/workspace/core`. `firebase deploy --only functions:workspace` deploys the workspace functions without touching the CRM's.
-- **Tests:** `npm test` runs the query engine, formula engine and property-diff tests. `npm run test:rules` runs the rules tests and needs JDK 21 for the Firebase emulators.
+- **Tests:** `npm test` runs the unit tests (query and formula engines, AI with a fake model, import/export round trips, and more). `npm run test:rules` runs the rules tests and needs JDK 21 for the Firebase emulators.
 - **Decisions and open questions:** `docs/decisions.md`, `docs/open-questions.md`.
 
 ## Scripts
@@ -191,6 +200,12 @@ storage.rules        # Storage rules
 | `GET /api/ws/my-tasks` | Open rows assigned to the caller |
 | `/api/ws/automations/*` | Create, edit, preview, retry automations; run buttons |
 | `/api/ws/integrations/google/*` | Per-member Google connection and the Google features |
+| `/api/ws/ai/*` | AI: status, settings and usage (admins), editor, generate, search, autofill, ask, agent and its actions, chats, meeting notes |
+| `POST /api/ws/import` | Import Markdown, a ZIP of Markdown or a Notion export (streams progress) |
+| `GET /api/ws/pages/{id}/export?format=md\|html\|pdf` | Export a page |
+| `/api/ws/exports/*` | Workspace export ZIP (admins) |
+| `/api/ws/workspace-templates/*` | Save a page as a workspace template, use or delete one |
+| `/api/ws/crm/*` | CRM record links: search and resolve, following CRM visibility |
 | `GET/POST /api/forms/{token}` | Public form: definition and submission (no sign-in; rate-limited) |
 | `POST /api/hooks/automations/{id}` | Inbound webhook trigger (secret in `x-webhook-secret` or `?secret=`) |
 

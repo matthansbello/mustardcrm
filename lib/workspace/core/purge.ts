@@ -21,6 +21,9 @@ const PAGE_RECORDS = [
   COLLECTIONS.favorites,
   COLLECTIONS.recents,
   COLLECTIONS.pageViewers,
+  // Phase 4: search-index chunks and index state (Ask the workspace).
+  COLLECTIONS.embeddings,
+  COLLECTIONS.aiIndex,
 ] as const;
 
 async function deleteRefs(db: Firestore, refs: DocumentReference[]) {

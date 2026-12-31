@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Loader2, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { ArchivedList } from './ArchivedList';
 import { PageIcon } from '@/components/workspace/PageIcon';
 import { wsApi } from '@/lib/workspace/client/api';
 import { useWorkspaceStore } from '@/lib/workspace/client/store';
@@ -24,6 +25,11 @@ export function TrashView() {
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
+  // Phase 4: the Trash page also lists archived pages (?tab=archived opens that tab).
+  const [tab, setTab] = useState<'trash' | 'archived'>('trash');
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('tab') === 'archived') setTab('archived');
+  }, []);
 
   const load = useCallback(() => {
     wsApi
@@ -64,12 +70,42 @@ export function TrashView() {
       <h1 className="flex items-center gap-2 font-display text-2xl font-bold text-fg">
         <Trash2 className="h-5 w-5 text-fg-muted" /> Trash
       </h1>
-      <p className="mt-1 text-sm text-fg-muted">Pages and rows in the trash are deleted forever after {TRASH_RETENTION_DAYS} days.</p>
+      <p className="mt-1 text-sm text-fg-muted">
+        {tab === 'trash'
+          ? `Pages and rows in the trash are deleted forever after ${TRASH_RETENTION_DAYS} days.`
+          : 'Archived pages are hidden from the sidebar and search but stay readable by link.'}
+      </p>
 
-      <div className="relative mt-6">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-subtle" />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search the trash" aria-label="Search the trash" className="input pl-9" />
+      <div role="tablist" aria-label="Trash and archive" className="mt-5 flex gap-1 border-b border-line">
+        {(['trash', 'archived'] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            aria-selected={tab === t}
+            className={`-mb-px border-b-2 px-3 py-1.5 text-sm ${tab === t ? 'border-accent text-fg' : 'border-transparent text-fg-muted hover:text-fg'}`}
+            onClick={() => setTab(t)}
+          >
+            {t === 'trash' ? 'Trash' : 'Archived'}
+          </button>
+        ))}
       </div>
+
+      <div className="relative mt-4">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-subtle" />
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder={tab === 'trash' ? 'Search the trash' : 'Search archived pages'}
+          aria-label={tab === 'trash' ? 'Search the trash' : 'Search archived pages'}
+          className="input pl-9"
+        />
+      </div>
+
+      {tab === 'archived' ? (
+        <ArchivedList query={q} />
+      ) : (
+        <>
 
       {error && <div className="alert alert-error mt-4">{error}</div>}
       {!items && !error && (
@@ -102,6 +138,8 @@ export function TrashView() {
           </li>
         ))}
       </ul>
+        </>
+      )}
     </div>
   );
 }

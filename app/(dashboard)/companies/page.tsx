@@ -31,6 +31,11 @@ export default function CompaniesPage() {
   const [contactCounts, setContactCounts] = useState<Map<string, number>>(new Map());
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
+  // ?q=name prefills the search (workspace crm_link "Open in CRM").
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get('q');
+    if (q) setSearch(q.slice(0, 100));
+  }, []);
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [form, setForm] = useState(EMPTY);
   const [saving, setSaving] = useState(false);

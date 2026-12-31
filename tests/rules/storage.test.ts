@@ -112,3 +112,14 @@ describe('storage CRM unaffected', () => {
     await assertFails(upload(U.alice, 'organizations/org_mustard/imports/a.csv', 'text/csv'));
   });
 });
+
+// Phase 4: meeting notes record audio into the page's upload folder.
+describe('meeting recordings in Storage', () => {
+  it('page editors can upload audio to the page folder; viewers and other pages cannot', async () => {
+    await assertSucceeds(upload(U.bob, `uploads/${W}/pub/meeting.webm`, 'audio/webm;codecs=opus'));
+    await assertSucceeds(upload(U.bob, `uploads/${W}/pub/meeting.m4a`, 'audio/mp4'));
+    await assertFails(upload(U.bob, `uploads/${W}/viewonly/meeting.webm`, 'audio/webm'));
+    await assertFails(upload(U.bob, `uploads/${W}/private/meeting.webm`, 'audio/webm'));
+    await assertFails(upload(U.sam, `uploads/${W}/pub/meeting.webm`, 'audio/webm'));
+  });
+});

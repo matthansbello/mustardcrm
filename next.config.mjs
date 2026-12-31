@@ -21,7 +21,18 @@ const nextConfig = {
   reactStrictMode: true,
   transpilePackages: ['gsap'],
   async headers() {
-    return [{ source: '/:path*', headers: securityHeaders }];
+    return [
+      { source: '/:path*', headers: securityHeaders },
+      // The workspace service worker (PWA): always revalidated, so a fix reaches people on
+      // their next visit instead of after the HTTP cache expires.
+      {
+        source: '/sw.js',
+        headers: [
+          { key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' },
+          { key: 'Content-Type', value: 'application/javascript; charset=utf-8' },
+        ],
+      },
+    ];
   },
 };
 

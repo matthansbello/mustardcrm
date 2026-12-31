@@ -13,7 +13,6 @@ import {
   Copy,
   CornerUpRight,
   BarChart3,
-  FileDown,
   History,
   Link2,
   MessageSquare,
@@ -25,13 +24,12 @@ import {
   Trash2,
   Unlock,
 } from 'lucide-react';
-import { DatabaseView } from '@/components/workspace/database/DatabaseView';
 import { RowProperties, TitleField } from '@/components/workspace/database/RowPeek';
 import { useDatabaseData } from '@/components/workspace/database/useDatabaseData';
 import type { WorkspaceEditor } from '@/components/workspace/editor/schema';
-import { PageEditor } from '@/components/workspace/editor/PageEditor';
 import { PageIcon } from '@/components/workspace/PageIcon';
 import { MenuItem, MenuSeparator, Popover } from '@/components/workspace/ui/Popover';
+import { AiExcludeMenuItem } from '@/components/workspace/ai/AiExcludeMenuItem';
 import { copyPageLink, duplicateAndOpen, toggleFavorite, trashWithUndo } from '@/lib/workspace/client/actions';
 import { wsApi } from '@/lib/workspace/client/api';
 import type { SyncStatus } from '@/lib/workspace/client/contentSync';
@@ -45,9 +43,13 @@ import type { Page } from '@/lib/workspace/shared/types';
 import { usePageStats } from '@/lib/workspace/client/collabHooks';
 import { setPresencePage } from '@/lib/workspace/client/presence';
 import { PageHero } from './IconCover';
-import { PageSidePanel, type SidePanelTab } from './PageSidePanel';
+import { OfflineSnapshot } from './OfflineSnapshot';
+import type { SidePanelTab } from './PageSidePanel';
+// Editor, database views and the side panel are code-split (see ./lazy).
+import { DatabaseView, PageEditor, PageSidePanel } from './lazy';
 import { PresenceAvatars } from './PresenceAvatars';
 import { MoveDialog } from './MoveDialog';
+import { PageMenuExtras, PageOverlays } from './PageMenuExtras';
 import { ShareDialog } from './ShareDialog';
 
 const STATUS_LABEL: Record<SyncStatus, string> = {
@@ -152,19 +154,6 @@ function LoadedPage({ page }: { page: Page }) {
   const crumbs = useMemo(() => breadcrumb(pages, page), [pages, page]);
   const remoteVersion = page.lastEditedBy !== uid ? page.lastEditedAt : undefined;
   const onStatus = useCallback((s: SyncStatus) => setStatus(s), []);
-
-  const exportMarkdown = () => {
-    setMenuAnchor(null);
-    if (!editor) return;
-    const md = `# ${page.title || 'Untitled'}\n\n${editor.blocksToMarkdownLossy(editor.document)}`;
-    const url = URL.createObjectURL(new Blob([md], { type: 'text/markdown;charset=utf-8' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(page.title || 'Untitled').replace(/[^\w.\- ]+/g, '_')}.md`;
-    a.click();
-    void wsApi.pageAction(page.id, { action: 'logExport', format: 'markdown' }).catch(() => undefined);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
 
   const action = async (name: 'restore' | 'purge' | 'archive' | 'unarchive', done: string) => {
     try {
@@ -323,6 +312,8 @@ function LoadedPage({ page }: { page: Page }) {
         </p>
       </div>
 
+      <OfflineSnapshot page={page} editor={editor} workspaceId={workspace.id} />
+
       {/* Menus & dialogs */}
       <Popover open={!!menuAnchor} anchor={menuAnchor} onClose={() => setMenuAnchor(null)} align="end" width={240}>
         <MenuItem icon={Star} onClick={() => { setMenuAnchor(null); void toggleFavorite(page); }}>
@@ -352,11 +343,8 @@ function LoadedPage({ page }: { page: Page }) {
             </MenuItem>
           </>
         )}
-        {!isContainer && (
-          <MenuItem icon={FileDown} disabled={!editor} onClick={exportMarkdown}>
-            Export as Markdown
-          </MenuItem>
-        )}
+        {/* Phase 4: Markdown / HTML / PDF export, Present, Save as template */}
+        <PageMenuExtras page={page} isContainer={isContainer} isRow={isRow} isGuest={isGuest} trashed={trashed} fullAccess={fullAccess} onClose={() => setMenuAnchor(null)} />
         {!isContainer && !isGuest && (
           <>
             <ExportToDriveItems pageId={page.id} onDone={() => setMenuAnchor(null)} />
@@ -368,6 +356,7 @@ function LoadedPage({ page }: { page: Page }) {
             Version history
           </MenuItem>
         )}
+        {!trashed && !isGuest && <AiExcludeMenuItem page={page} fullAccess={fullAccess} onDone={() => setMenuAnchor(null)} />}
         <PageStatsLine pageId={page.id} />
         {!trashed && access.canEdit && (
           <>
@@ -386,6 +375,7 @@ function LoadedPage({ page }: { page: Page }) {
 
       <ShareDialog page={page} open={shareOpen} onClose={() => setShareOpen(false)} canManage={fullAccess} />
       {moveOpen && <MoveDialog page={page} open={moveOpen} onClose={() => setMoveOpen(false)} />}
+      <PageOverlays page={page} editor={editor} />
     </div>
     {panel && (
       <PageSidePanel

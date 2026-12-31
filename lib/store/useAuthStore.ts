@@ -88,8 +88,11 @@ export const useAuthStore = create<AuthState>((set) => ({
             isAuthenticated: false,
             authError: error instanceof Error ? error.message : 'Could not load your workspace.',
           });
-          // Don't leave a half-signed-in Firebase session behind.
-          signOutUser().catch(() => undefined);
+          // Don't leave a half-signed-in Firebase session behind — unless the server simply
+          // couldn't be reached (offline: fetch throws a TypeError). Signing out then would
+          // also wipe the workspace's offline copies (PWA), exactly when they're needed.
+          const offline = (typeof navigator !== 'undefined' && navigator.onLine === false) || error instanceof TypeError;
+          if (!offline) signOutUser().catch(() => undefined);
         }
       } else {
         set({

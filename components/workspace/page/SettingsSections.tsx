@@ -88,6 +88,17 @@ const AUDIT_LABEL: Record<AuditAction, string> = {
   'teamspace.updated': 'updated teamspace',
   'teamspace.member_added': 'added a member to',
   'teamspace.member_removed': 'removed a member from',
+  'page.imported': 'imported',
+  'page.archived': 'archived',
+  'page.unarchived': 'unarchived',
+  'template.saved': 'saved as a workspace template',
+  'template.deleted': 'deleted the workspace template',
+  'workspace.exported': 'exported the workspace',
+  'page.ai_excluded': 'changed AI exclusion on',
+  'workspace.ai_settings': 'changed AI settings',
+  'ai.agent_action': 'confirmed an AI agent change on',
+  'ai.agent_undo': 'undid an AI agent change on',
+  'ai.index_rebuilt': 'rebuilt the AI search index',
 };
 
 export function AuditLog() {

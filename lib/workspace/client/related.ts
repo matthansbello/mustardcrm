@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { collection, doc, getDoc, onSnapshot, query, where, type Unsubscribe } from 'firebase/firestore';
 import { db } from '@/lib/firebase/client';
 import { COLLECTIONS } from '@/lib/workspace/shared/config';
+import { withCachedFormulas } from '@/lib/workspace/shared/formula/apply';
 import type { RelatedData, RelatedDatabase } from '@/lib/workspace/shared/relations';
 import type { Database, Page, Principal, PropertyDef, RowRecord } from '@/lib/workspace/shared/types';
 import { rowQueryToken } from './hooks';
@@ -23,7 +24,8 @@ function toRecord(page: Page): RowRecord {
   return {
     id: page.id,
     title: page.title,
-    properties: page.properties || {},
+    // Rollups over a related database's formulas read the server-cached values.
+    properties: withCachedFormulas(page.properties, page.computed),
     createdAt: page.createdAt,
     createdBy: page.createdBy,
     lastEditedAt: page.lastEditedAt,

@@ -11,6 +11,7 @@ await build({
   target: 'node24',
   format: 'cjs',
   sourcemap: true,
-  external: ['firebase-admin', 'firebase-admin/*', 'firebase-functions', 'firebase-functions/*'],
+  // Genkit loads plugins dynamically, so it is installed from package.json rather than bundled.
+  external: ['firebase-admin', 'firebase-admin/*', 'firebase-functions', 'firebase-functions/*', 'genkit', '@genkit-ai/*'],
   logLevel: 'info',
 });

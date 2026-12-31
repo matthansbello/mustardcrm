@@ -61,6 +61,8 @@ export const pageActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('snapshot'), label: z.string().max(120).optional(), restoringVersionId: z.string().max(64).optional() }),
   /** Count a page view (analytics). */
   z.object({ action: z.literal('view') }),
+  /** "AI excluded" (Phase 4, §9.2): inherited by sub-pages. Full access only. */
+  z.object({ action: z.literal('aiExclude'), excluded: z.boolean() }),
 ]);
 export type PageActionInput = z.input<typeof pageActionSchema>;
 
@@ -127,6 +129,8 @@ export const teamspaceActionSchema = z.discriminatedUnion('action', [
     description: z.string().max(500).optional(),
     visibility: z.enum(['open', 'closed', 'private']).optional(),
     defaultPageRole: z.enum(['full_access', 'can_edit', 'can_comment', 'can_view']).optional(),
+    /** AI on/off for this teamspace (Phase 4). */
+    aiEnabled: z.boolean().optional(),
   }),
   z.object({ action: z.literal('join') }),
   z.object({ action: z.literal('leave') }),

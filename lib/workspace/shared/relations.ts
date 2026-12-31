@@ -13,6 +13,8 @@ import type { DateValue, PropertyDef, PropertyValue, RollupAggregation, RowRecor
 import type { QueryContext, Schema } from './query/context';
 import { calendarDay, dayIndex, safeTimeZone, toInstant } from './query/dates';
 import { asDateStart, asFiles, asNumber, asStringArray, getRowValue, isEmptyValue, knownOptionIds, optionsOf, statusGroupOf, valueToText } from './query/values';
+import { formulaResultDef } from './formula/apply';
+import { T, listOf, type FType } from './formula/ftypes';
 
 export type RelationDef = PropertyDef & { type: 'relation' };
 export type RollupDef = PropertyDef & { type: 'rollup' };
@@ -47,8 +49,22 @@ export const ROLLUP_LABEL: Record<RollupAggregation, string> = {
 const NUMBER_AGGS = new Set<RollupAggregation>(['sum', 'average', 'min', 'max', 'median', 'range']);
 const DATE_LIKE = new Set(['date', 'created_time', 'last_edited_time']);
 
+/**
+ * A rollup over a formula aggregates the formula's values as its stored result type (the
+ * related rows carry the server-cached `computed.formulas`, merged into their properties).
+ */
+export function rollupTargetDef(target: PropertyDef): PropertyDef;
+export function rollupTargetDef(target: PropertyDef | undefined): PropertyDef | undefined;
+export function rollupTargetDef(target: PropertyDef | undefined): PropertyDef | undefined {
+  if (target?.type !== 'formula') return target;
+  const t = target.resultType;
+  const type: FType = !t || t === 'empty' ? T.text : t === 'list' ? listOf(T.any) : ({ kind: t } as FType);
+  return formulaResultDef(target, type, { includeTime: true });
+}
+
 /** Aggregations that make sense for a target property, in menu order. */
-export function rollupAggregationsFor(target: PropertyDef | undefined): RollupAggregation[] {
+export function rollupAggregationsFor(rawTarget: PropertyDef | undefined): RollupAggregation[] {
+  const target = rollupTargetDef(rawTarget);
   const base: RollupAggregation[] = ['show_original', 'count', 'count_values', 'unique'];
   if (!target) return base;
   if (target.type === 'number' || target.type === 'unique_id') return [...base, 'sum', 'average', 'min', 'max', 'median', 'range'];
@@ -83,7 +99,7 @@ export function rollupResultDef(rollup: RollupDef, schema: Schema, related: Rela
   const base = { id: rollup.id, name: rollup.name, description: rollup.description };
   const relation = schema[rollup.relationPropertyId];
   const targetDb = relation?.type === 'relation' ? related.get(relation.targetDatabaseId) : undefined;
-  const target = targetDb?.schema[rollup.targetPropertyId];
+  const target = rollupTargetDef(targetDb?.schema[rollup.targetPropertyId]);
   const agg = rollup.aggregation;
 
   if (agg === 'percent_checked' || agg === 'percent_complete') return { ...base, type: 'number', format: 'percent' };
@@ -126,7 +142,7 @@ export function computeRollup(row: RowRecord, rollup: RollupDef, schema: Schema,
   if (rollupProblem(rollup, schema, related)) return null;
   const relation = schema[rollup.relationPropertyId] as RelationDef;
   const target = related.get(relation.targetDatabaseId)!;
-  const targetProp = target.schema[rollup.targetPropertyId];
+  const targetProp = rollupTargetDef(target.schema[rollup.targetPropertyId]);
   const rows = relationIds(row, relation)
     .map((id) => target.rowsById.get(id))
     .filter((r): r is RowRecord => !!r);

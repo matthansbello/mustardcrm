@@ -10,7 +10,7 @@ import { getRowValue, valueToText } from './values';
 const UNSEARCHABLE = new Set<PropertyType>(['checkbox', 'created_time', 'last_edited_time']);
 
 /** Lower-cased searchable text of a row: title + valueToText of every searchable property. */
-export function rowSearchText(row: RowRecord, schema: Schema, ctx?: Pick<QueryContext, 'userName'>): string {
+export function rowSearchText(row: RowRecord, schema: Schema, ctx?: Pick<QueryContext, 'userName' | 'pageTitle' | 'crmLabel'>): string {
   const parts: string[] = [row.title ?? ''];
   for (const prop of Object.values(schema)) {
     if (prop.type === 'title' || UNSEARCHABLE.has(prop.type)) continue;
@@ -21,7 +21,7 @@ export function rowSearchText(row: RowRecord, schema: Schema, ctx?: Pick<QueryCo
 }
 
 /** True when the trimmed query is empty or occurs in the row's text (case-insensitive). */
-export function matchesSearch(row: RowRecord, query: string | null | undefined, schema: Schema, ctx?: Pick<QueryContext, 'userName'>): boolean {
+export function matchesSearch(row: RowRecord, query: string | null | undefined, schema: Schema, ctx?: Pick<QueryContext, 'userName' | 'pageTitle' | 'crmLabel'>): boolean {
   const q = (query ?? '').trim().toLowerCase();
   if (!q) return true;
   return rowSearchText(row, schema, ctx).includes(q);

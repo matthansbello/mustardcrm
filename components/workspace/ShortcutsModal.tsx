@@ -7,6 +7,7 @@ const GROUPS: { title: string; items: [string, string][] }[] = [
     title: 'Workspace',
     items: [
       ['⌘ K', 'Search / quick find'],
+      ['⌘ J', 'Ask AI / workspace agent'],
       ['⌘ \\', 'Show or hide the sidebar'],
       ['⌥ N', 'New private page'],
       ['?', 'This cheat sheet'],

@@ -22,6 +22,7 @@ import {
   isEmptyValue,
   knownOptionIds,
   statusGroupOf,
+  valueToText,
 } from './values';
 
 /** Root group = depth 1; groups may nest down to depth 3. */
@@ -130,6 +131,8 @@ function evalCondition(row: RowRecord, cond: FilterCondition, schema: Schema, ct
       return evalDate(value, cond, ctx);
     case 'checkbox':
       return op === 'is_checked' ? value === true : value !== true;
+    case 'crm_link':
+      return evalText(valueToText(value, prop, ctx), cond);
     default:
       return null;
   }

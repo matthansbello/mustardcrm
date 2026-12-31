@@ -150,6 +150,7 @@ export function isEmptyValue(value: unknown, prop: PropertyDef): boolean {
     case 'created_by':
     case 'last_edited_by':
     case 'relation':
+    case 'crm_link':
       return asStringArray(value).length === 0;
     case 'files':
       return asFiles(value).length === 0;
@@ -187,9 +188,10 @@ function isGenericEmpty(value: unknown): boolean {
  * - checkbox: "Yes" / "No"
  * - files: file names joined ", "
  * - relation: related row titles joined ", " (via ctx.pageTitle; 'Untitled' when unknown)
+ * - crm_link: CRM record labels via ctx.crmLabel (the record id when not resolved)
  * Empty values render as ''.
  */
-export function valueToText(value: unknown, prop: PropertyDef, ctx?: Pick<QueryContext, 'userName' | 'pageTitle'>): string {
+export function valueToText(value: unknown, prop: PropertyDef, ctx?: Pick<QueryContext, 'userName' | 'pageTitle' | 'crmLabel'>): string {
   switch (prop.type) {
     case 'checkbox':
       return value === true ? 'Yes' : 'No';
@@ -232,6 +234,11 @@ export function valueToText(value: unknown, prop: PropertyDef, ctx?: Pick<QueryC
     case 'relation':
       return asStringArray(value)
         .map((id) => (ctx?.pageTitle ? ctx.pageTitle(id) || 'Untitled' : id))
+        .join(', ');
+    case 'crm_link':
+      // Resolved labels in the browser; record ids elsewhere (CSV round-trips the ids).
+      return asStringArray(value)
+        .map((id) => ctx?.crmLabel?.(prop.crmCollection, id) || id)
         .join(', ');
     default: {
       if (typeof value === 'string') return value;

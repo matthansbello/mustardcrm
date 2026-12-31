@@ -154,7 +154,7 @@ function detectDateOrder(values: string[]): 'dmy' | 'mdy' {
   return mdy > dmy ? 'mdy' : 'dmy';
 }
 
-function detectOne(index: number, name: string, values: string[]): DetectedColumn {
+export function detectOne(index: number, name: string, values: string[]): DetectedColumn {
   const filled = values.map((v) => v.trim()).filter(Boolean);
   const base = { index, name: name.trim() || `Column ${index + 1}` };
   if (!filled.length) return { ...base, type: 'text' };

@@ -30,11 +30,8 @@ export function bodyText(body: unknown): string {
   return out.join('').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-/** uids whose "@Display Name" appears in the text. */
-export function mentionsIn(text: string, members: WorkspaceMember[]): string[] {
-  const lower = text.toLowerCase();
-  return members.filter((m) => m.displayName && lower.includes(`@${m.displayName.toLowerCase()}`)).map((m) => m.uid);
-}
+import { mentionsIn } from './mentions';
+export { mentionsIn };
 
 const toDate = (iso: string | null | undefined) => (iso ? new Date(iso) : new Date(0));
 

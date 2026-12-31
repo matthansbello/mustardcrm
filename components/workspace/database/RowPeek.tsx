@@ -6,7 +6,8 @@ import Link from 'next/link';
 import { ChevronDown, ChevronUp, Maximize2, MessageSquarePlus, Trash2, X } from 'lucide-react';
 import { PropertyCommentComposer } from '@/components/workspace/page/Discussions';
 import { markEditing } from '@/lib/workspace/client/presence';
-import { PageEditor } from '@/components/workspace/editor/PageEditor';
+// Lazy: BlockNote loads only when a row is opened.
+import { PageEditor } from '@/components/workspace/page/lazy';
 import { trashWithUndo } from '@/lib/workspace/client/actions';
 import { toast } from '@/lib/workspace/client/toast';
 import { updatePage, usePageDoc } from '@/lib/workspace/client/hooks';

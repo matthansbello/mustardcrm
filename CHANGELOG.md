@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased: Mustard Workspace, Phase 4 (formulas, AI and polish)
+
+### Added
+- **Formulas:**
+  - an editor with highlighting, suggestions, function docs, a live preview and error underlines;
+  - formula values work in filters, sorts, search, totals, CSV and automations;
+  - circular references show a clear error;
+  - a nightly refresh for formulas that use `now()` or `today()`.
+- **AI** (Gemini through Genkit; off until an admin turns it on):
+  - **In the editor:** writing help (continue, improve, fix spelling, shorter or longer, tone, simplify, translate into languages including Yoruba, Igbo, Hausa and Pidgin, summarise, action items, explain, brainstorm, draft) as suggestions you accept or discard.
+  - **Generate:** pages, databases from a description, rows from text, and formulas from plain English.
+  - **AI autofill properties** and "Fill all rows".
+  - **Search with AI** in quick find.
+  - **Ask the workspace** (⌘J): answers with citations, using only pages you can view.
+  - **A workspace agent** that proposes changes and runs each one only after you confirm. Every change it makes can be undone and is in the audit log.
+  - **Meeting notes:** record or upload audio and get a transcript, summary, decisions and action items.
+  - **Settings → AI:** on/off switch, limits and a usage dashboard with estimated cost. Teamspaces have their own AI switch, and pages can be "Excluded from AI" (pages below them inherit it).
+- **Import and export:**
+  - import Markdown, ZIPs of Markdown and Notion export ZIPs;
+  - export pages to Markdown, HTML or print-to-PDF;
+  - workspace export ZIP for admins.
+- **Save as template**, **presentation mode**, a **tabs block** and an **Archived** list.
+- **CRM record links:** a column linking rows to contacts, companies or deals, which follows the CRM's contact visibility.
+- **Offline reading:** recent pages work without a connection, and the workspace installs as an app.
+- New workspace functions:
+  - `wsFormulasOnDatabaseUpdated`, `wsFormulasNightly`;
+  - `wsAiAutofillOnRowWritten`, `wsAiJobsOnWritten`, `wsAiJobsSweep`;
+  - `wsAiIndexOnPageWritten`, `wsAiIndexOnTeamspaceUpdated`, `wsAiIndexWorker`.
+
+### Changed
+- **Accessibility:**
+  - brand blue `#3b82f6` → `#2e70e3` and lighter faint text, for WCAG AA contrast (the CRM uses the same colours);
+  - visible focus outlines and keyboard support in the sidebar, menus, dialogs, tables and boards.
+- **Speed:** the page view's first download is about half the size, because views, the editor and dialogs load when first used.
+- **Sign-out** now also clears the workspace's saved page caches on the device.
+- **Firestore:** rules for the AI collections (chats, jobs, embeddings, index queue, agent actions, exports) and three new indexes (two vector indexes and one for chats). Page `aiExcluded` and workspace templates are server-only.
+
 ## Unreleased: Mustard Workspace, Phase 3 (work management and Google)
 
 ### Added

@@ -8,10 +8,10 @@ Questions for Matthew (notionprd.md §15), and conflicts found while building. E
 |---|---|---|
 | Q1 | Which Google Workspace domain(s) may sign in, and does MustardHQ use Google Workspace? | **Resolved (2026-12-30): joining is invite-only** (ADR-020). Admins and managers invite people, and nobody else can join. A domain allow-list (a `beforeUserCreated` blocking function) is no longer needed. It could still be added on top to stop stray Firebase Auth accounts from being created at all (today they're deleted on first sign-in). |
 | Q2 | Which GCP region is the project in? | Firestore is in **nam5** and the CRM's functions run in `us-central1`. Workspace functions use `us-central1` too, so data stays in one region. |
-| Q3 | Which CRM collections and fields should `crm_link` expose? | Not built (Phase 1 has no `crm_link`). Suggested: contacts (name, email, company, owner), companies (name, domain), deals (name, stage, value). |
+| Q3 | Which CRM collections and fields should `crm_link` expose? | **Built in Phase 4 (ADR-031):** contacts (name, email, phone, job title, company, lifecycle stage, tags), companies (name, domain, industry, size), deals (title, stage, value, expected close). Say if any field should be added or removed. |
 | Q4 | Is there a transactional email provider to reuse for notifications? | Phase 2 queues email in `ws_mail` for the **Trigger Email from Firestore** extension (ADR-015), which needs an SMTP provider (e.g. SendGrid, Mailgun, Google Workspace SMTP relay). Nothing is sent until the extension is installed with its collection set to `ws_mail` and `WS_EMAIL_ENABLED=true`. Which provider? |
 | Q5 | Typesense Cloud or self-hosted on Cloud Run? | Undecided. Search runs on the server over title and preview (ADR-006). Databases over 5,000 rows aren't supported yet. |
-| Q6 | Monthly AI budget ceiling? | Phase 4. |
+| Q6 | Monthly AI budget ceiling? | **Defaults in Phase 4:** 2M tokens per member and 20M per workspace per month, 20 requests per member per minute; admins change them in Settings → AI, which also shows estimated cost. AI is off until an admin turns it on. What ceiling should we set? |
 | Q7 | Which project templates matter first? | Phase 3. |
 
 ## Raised during the build
@@ -36,3 +36,11 @@ Questions for Matthew (notionprd.md §15), and conflicts found while building. E
 | B16 | Google integrations need a Google Cloud setup (OAuth redirect, Picker key, KMS key, a verified domain for Calendar push). | Built and unit-tested with mocked Google; nothing runs until configured (`docs/runbooks/google-integrations.md`). |
 | B17 | Inline `@date` reminders in page text (§8.1). | Not built; reminders work on date properties. |
 | B18 | Dashboards as side-by-side columns. | Dashboards are a vertical stack of linked views; BlockNote's multi-column blocks are a separately licensed package. |
+| B19 | AI needs a Gemini API key. | Add `GEMINI_API_KEY` to Netlify (server) and as a Secret Manager secret for the workspace functions (`firebase functions:secrets:set GEMINI_API_KEY`). The indexing, autofill and job functions won't deploy until the secret exists. Then turn AI on in Settings → AI and click **Rebuild search index**. |
+| B20 | Image generation for covers (§9.2.8). | Hidden: Google's current image models use a different API than Genkit's text models. Say if it's wanted. |
+| B21 | Server-side PDF export (Puppeteer on Cloud Run, §9.3). | Not deployed. "Print / Save as PDF" uses the browser's print instead. A Cloud Run renderer can be added if pixel-perfect PDFs are needed. |
+| B22 | Meeting recordings over 14 MB (about 2 hours) are refused. | Longer files need Gemini's Files API upload; say if needed. |
+| B23 | The workspace export runs inside one request (up to 5 minutes). | Fine for today's size; a very large workspace would need a background job. |
+| B24 | Lighthouse (Performance ≥ 85, Accessibility ≥ 95) and real-device load time. | Not measured: the main route needs a signed-in session. Run Lighthouse from a signed-in Chrome profile after the next deploy. |
+| B25 | The accessibility pass changed shared brand colours (blue `#3b82f6` → `#2e70e3`, faint text lighter), so the CRM changes too. | Needed for WCAG AA contrast. Say if the CRM should keep the old colours. |
+| B26 | When the agent edits a page, people who have it open with live co-editing see the change only after the collab server reloads it. | Nothing is lost. A push from the server to the collab server can be added with B2. |

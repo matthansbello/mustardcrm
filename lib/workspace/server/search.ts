@@ -25,6 +25,7 @@ const FIELDS = [
   'databaseId',
   'isDatabaseContainer',
   'archivedAt',
+  'workspaceTemplateId',
   'deletedAt',
   'lastEditedAt',
   'acl',
@@ -70,7 +71,7 @@ export async function searchPages(
 ): Promise<SearchHit[]> {
   const q = query.trim().toLowerCase();
   const pages = (await readablePages(ctx)).filter(
-    (p) => !p.deletedAt && (opts.includeArchived || !p.archivedAt) && canView(p, ctx.principals)
+    (p) => !p.deletedAt && !p.workspaceTemplateId && (opts.includeArchived || !p.archivedAt) && canView(p, ctx.principals)
   );
   const titles = new Map(pages.map((p) => [p.id, p.title || 'Untitled'] as const));
 
@@ -162,4 +163,41 @@ export async function listTrash(ctx: WsContext): Promise<TrashItem[]> {
       deletedAt: p.deletedAt as string,
       canPurge: isAdmin || effectiveRole(p.acl, ctx.principals) === 'full_access',
     }));
+}
+
+export interface ArchivedItem {
+  id: string;
+  title: string;
+  icon: PageIcon | null;
+  path: string[];
+  databaseId: string | null;
+  isDatabaseContainer: boolean;
+  archivedAt: string;
+  canUnarchive: boolean;
+}
+
+/**
+ * Archived pages and rows the caller can see (Phase 4 archive list), newest first. Archived
+ * pages stay readable by link; this is where they can be browsed and unarchived.
+ */
+export async function listArchived(ctx: WsContext): Promise<ArchivedItem[]> {
+  const pages = (await readablePages(ctx)).filter((p) => !p.deletedAt && !p.workspaceTemplateId && canView(p, ctx.principals));
+  const titles = new Map(pages.map((p) => [p.id, p.title || 'Untitled'] as const));
+  return pages
+    .filter((p) => !!p.archivedAt)
+    .sort((a, b) => String(b.archivedAt).localeCompare(String(a.archivedAt)))
+    .slice(0, 500)
+    .map((p) => {
+      const role = effectiveRole(p.acl, ctx.principals);
+      return {
+        id: p.id,
+        title: p.title || 'Untitled',
+        icon: p.icon ?? null,
+        path: (p.ancestorIds || []).map((id) => titles.get(id) || '…'),
+        databaseId: p.databaseId ?? null,
+        isDatabaseContainer: !!p.isDatabaseContainer,
+        archivedAt: p.archivedAt as string,
+        canUnarchive: role === 'can_edit' || role === 'full_access',
+      };
+    });
 }

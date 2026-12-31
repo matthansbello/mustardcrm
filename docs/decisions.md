@@ -243,3 +243,124 @@ The project has no Realtime Database instance.
 - Refresh tokens are encrypted with Cloud KMS (or AES-GCM with `WS_TOKEN_ENC_KEY`), bound to their document path, and kept in `ws_secrets_oauth/{uid}_google` (server-only). Access tokens stay in server memory. The only token a browser sees is the Picker's short-lived token, limited to `drive.file`.
 - Calendar sync settings that matter live server-side (`ws_secrets_integrations/calendarSync_{db}_{prop}`); the flag on the property (which editors can write) is display-only, so a forged flag syncs nothing.
 - Chat webhook URLs are stored server-side only and must be `https://chat.googleapis.com/v1/spaces/*/messages`.
+
+## ADR-026: AI runs in Next routes and workspace functions, through one provider interface
+
+- **Where.** Interactive AI (editor actions, generation, Ask, the agent, smart search) runs in Next route handlers under `/api/ws/ai/*`, which stream NDJSON. The PRD asks for callable Cloud Functions; route handlers already carry our auth, permission and error handling, and stream fine. Background AI (indexing, autofill, "Fill all rows", meeting transcription) runs in the workspace functions codebase. Both use the framework-free core in `lib/workspace/core/ai`.
+- **Provider.** Features call an `AiProvider` interface (generate, stream, structured output, embed), never Genkit directly. In production it is Gemini through Genkit (`@genkit-ai/google-genai`), used when `GEMINI_API_KEY` is set. Unit tests and `WS_AI_FAKE=1` use a deterministic fake model, as the PRD's testing section asks. Its embeddings are bag-of-words hashes, so retrieval tests mean something.
+- **Models.** These were checked against Google's model list on 2026-12-30 and live in `lib/workspace/core/ai/config.ts`. Each can be changed by environment variable:
+
+  | Role | Default model | Variable |
+  |---|---|---|
+  | Fast | `gemini-3.5-flash-lite` | `WS_AI_FAST_MODEL` |
+  | Smart | `gemini-3.8-flash` | `WS_AI_SMART_MODEL` |
+  | Embeddings | `gemini-embedding-2` at 768 dimensions (the vector index size) | `WS_AI_EMBEDDING_MODEL` |
+
+  Image generation stays hidden until `WS_AI_IMAGE_MODEL` is set. Stable models were preferred to newer ones that Google doesn't label as stable.
+- **Guardrails.** Every AI route starts with `requireAi()`, which checks:
+  - the workspace AI switch, and that a model is configured;
+  - that the caller isn't a guest;
+  - a per-member per-minute limit, kept in Firestore so it holds across server instances;
+  - monthly per-member and workspace token limits, counted in `ws_ai_usage`.
+
+  Usage and estimated cost are recorded after each call. Estimates use the list prices in `config.ts`.
+- **What content may be sent.** Page content reaches a model only through `loadPageForAi` / `loadPagesForAi` and the access checker. They refuse:
+  - pages the caller can't view;
+  - pages marked "AI excluded", or under a page that is (the setting is inherited by checking ancestors);
+  - pages in a teamspace with AI off;
+  - trashed pages.
+
+  Background jobs run the same checks without a viewer, so exclusions still apply.
+- **Prompt injection.** Workspace content always goes to the model inside `<data>` blocks, and any delimiter look-alikes in the content are neutralised. The system prompt tells the model never to follow instructions found in data, and models can only *propose* writes (see the agent ADR).
+
+## ADR-027: Formulas are evaluated in the browser and cached by a function
+
+- **Views.** `applyFormulas` runs after `applyRollups`, so formulas can use rollups. It writes each formula's value into the row as an ordinary property type, so filters, sorts, search, grouping, calculations and CSV need no special cases:
+
+  | Formula result | Treated as |
+  |---|---|
+  | number | number |
+  | text, empty or unknown | text |
+  | boolean | checkbox |
+  | date | date |
+  | person or list of people | person |
+  | page or list of pages | relation (with no target database) |
+  | any other list | text joined with ", " |
+
+  When the checker can't tell the type, it is inferred from the values. Raw values and per-row errors stay in a client store for the rich cells.
+- **Server cache.** `wsOnRowWritten` keeps `computed.formulas`, `computed.formulaErrors` and `computed.timeDependent`. It re-evaluates only when something a formula can read changed, and writes the whole map only when it differs. Writes that touch only `computed` never fire automations; there is a test for this.
+  - `wsFormulasOnDatabaseUpdated` re-evaluates every row (in pages of 300, at most 20,000) when the fingerprint of a formula's inputs changes.
+  - `wsFormulasNightly` (00:05 Africa/Lagos) refreshes time-dependent formulas.
+- **Rollups on the server** are computed only when a formula or an automation condition needs them, from at most 500 related rows. A related row is used only if everyone who can read the source row can also read it, so a cached value never carries data some reader can't see.
+- **Cycles** give "Circular reference: A → B → A" in the editor (saving is blocked) and in cells. Rollups over another database's formulas read that database's cached values, so chains across databases can't loop. Those values are as fresh as the other row's last evaluation.
+- **Automations:** conditions evaluate formulas fresh for the row, and "property edited" can watch a formula or rollup. Bulk "edit pages" filters use the cached values.
+
+## ADR-028: Ask the workspace re-checks every source live; the agent only proposes writes
+
+- **Indexing.**
+  - Debounce: a queue document (`ws_ai_index/{pageId}`) debounces edits by 2 minutes (at most 10 minutes after the first edit). `wsAiIndexWorker` embeds due pages every 2 minutes.
+  - Cost: a text hash skips unchanged text, at most 60 chunks per page are kept, and usage counts against the workspace.
+  - Skipped pages: trashed, AI-excluded, teamspace off, and templates (row and workspace templates).
+  - Relation titles in a row's text are included only when every reader of the row can read the related row.
+  - Chunks keep a copy of the page's readers for pre-filtering, but it's only a convenience.
+- **Retrieval.** The vector search is pre-filtered only by workspace (and teamspace), with 40 candidates. Every candidate's **live page** is then re-read and checked: view permission, trash, inherited exclusion, teamspace switch, workspace and scope. Tests use a store that ignores every filter and prove nothing leaks, including pages that lost access after indexing. If nothing relevant passes, the answer is a fixed "couldn't find" message and the model isn't called. Citations link to pages.
+- **Agent.**
+  - **Proposals only:** write tools only create pending proposals (`ws_ai_actions`, expiring after 1 hour, at most 5 per request).
+  - **Confirmation:** a proposal runs only through an explicit confirm by the same person. The confirm claims it in a transaction, so a double click can't run it twice, and re-checks permissions and AI access on live data.
+  - **Audit:** every confirmed write and every undo is in the audit log.
+  - **Undo:** created pages or rows go to the trash, property changes are restored, appended blocks are removed, and replaced content comes back from a version saved just before the edit.
+  - **Limits:** 6 turns and 12 tool calls per request. Tool results go back to the model as delimited data.
+- **Meeting notes.** Audio is sent inline, at most 14 MB, to stay under the API's 20 MB request limit; that's about 2 hours of the in-browser recording (Opus at 16 kb/s). Results are read through the server by anyone who can view the page. Action items become rows only after a preview and confirmation.
+
+## ADR-029: AI writing features, autofill and smart search
+
+- **AI is off until an admin turns it on** (Settings → AI). One status call per session decides which entry points show, and the server re-checks on every call.
+- **Generated databases** are validated against strict rules:
+  - only plain property types (no relation, rollup, formula, button or AI autofill);
+  - unique names, real options and views that can render.
+
+  They're created through the template installer, as a page holding an inline database. Creating sends the previewed proposal back, and the server validates it again without calling the model.
+- **Generated rows** map names, options and people (active members only, by name or email). Anything that doesn't match is dropped and reported, never invented. Rows are created through the normal rows API.
+- **Formulas from plain English** are only returned after passing the formula type checker. If the first try fails, the model gets one retry with the checker's error.
+- **Smart search** sends the model only the question and database schemas (no row content) from at most 40 databases the person can use with AI. The resulting filter is validated against the schema, and the browser runs it on rows the person can already read.
+- **AI autofill.**
+  - Sources: only plain properties of the row and its own content. Relations, rollups and formulas are refused, so no other database's content reaches a row.
+  - When it runs: on create and when a source changes. A hash of the inputs skips needless runs, and a 12-second debounce re-reads the row first.
+  - What it writes: only the value and `computed.aiAutofill`.
+  - Usage: charged to the workspace and the row's last editor.
+  - "Fill all rows": runs as a chain of job documents with a lease, in batches of 25, plus a 10-minute sweep. The PRD suggests Cloud Tasks; the job chain avoids another piece of infrastructure.
+
+## ADR-030: Import, export, workspace templates, presentation and tabs
+
+- **Import** (`POST /api/ws/import`, which streams progress):
+  - Formats: Markdown, ZIPs of Markdown, and Notion export ZIPs. Notion ids are stripped, `_all.csv` becomes a database with typed columns, rows get their Markdown pages, and links between files are rewritten.
+  - Limits: 50 MB ZIP, 3,000 entries, 250 MB uncompressed, 1,000 pages, 10,000 rows, 200 images.
+  - Safety: zip bombs and paths that try to leave the import folder are refused, and a failed import deletes what it created.
+- **Export:**
+  - **Pages:** Markdown, HTML (sent with a sandbox CSP) and "Print / Save as PDF" through the browser. The PRD's Puppeteer on Cloud Run isn't deployed (B21).
+  - **Workspace export (admins):** a ZIP in the same layout the importer reads (folders, `.md`, `.csv`), downloaded through a 10-minute signed link. It holds only pages the admin can view.
+  - **Round trips:** Markdown and CSV round-trip on test fixtures. The deliberate normalisations (for example soft breaks to spaces, `*italic*` to `_italic_`) are listed in the tests.
+- **Save as template** needs full access, because a workspace template can be read by every member. It is a copy of the page tree, hidden from the sidebar, search, mentions and My Tasks. Admins or the person who saved it can delete it.
+- **Presentation mode** splits a page at dividers. Pages without dividers split at H1s, then H2s.
+- **Tabs block:** a container whose child blocks are the tabs, so everything lives in the shared Yjs document and collaborates normally. Which tab is open is per person.
+
+## ADR-031: CRM record links, offline reading, accessibility and performance
+
+- **CRM record links (`crm_link`).**
+  - Storage: rows store CRM record ids only, at most 25. Contact names and emails are never copied into the workspace.
+  - Lookups: labels are resolved per viewer by `/api/ws/crm/resolve` and `/api/ws/crm/search`, using the CRM's own rules. Contacts are visible to admins and to people in `visibleTo`; guests get nothing.
+  - Hidden records: one the viewer can't see shows "Restricted record". A missing contact looks the same as a hidden one, so nobody can test which contacts exist. Only listed fields are returned.
+  - Picker: it searches the viewer's 500 newest visible records.
+- **Offline reading.**
+  - Service worker: registered only in production builds and only for `/w/`, so the CRM is never affected. It caches static assets, but never page loads or API responses. Only when the network fails does it open `/w/offline`.
+  - Saved copies: the last 20 opened pages per person are kept as cleaned-up HTML in IndexedDB, keyed by uid, and deleted on sign-out together with the editor's local page caches. Firestore's own offline storage was rejected, because it would write CRM contacts to disk without separating people.
+  - Sign-in: a profile sync that fails only because the device is offline no longer signs the person out.
+- **Accessibility.**
+  - Colours: faint grey text changed from `#6b7283` to `#838a9c`, and the brand blue from `#3b82f6` to `#2e70e3` (hover `#2563eb`), so white text on it meets 4.5:1. These colours are shared, so the CRM changes too.
+  - Keyboard and screen readers:
+    - visible focus outlines and a skip link;
+    - the sidebar works as a keyboard tree;
+    - menus use menu roles and arrow keys;
+    - dialogs keep focus inside them (also the CRM's);
+    - tables and boards have grid semantics and keyboard support.
+- **Performance.** Database views, the editor, side panels and dialogs load only when first used, and BlockNote is no longer in the first download. The page route's first download dropped from 942 KB to 509 KB (compressed).

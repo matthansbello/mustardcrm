@@ -6,7 +6,8 @@ export interface TreeNode {
   children: TreeNode[];
 }
 
-const visible = (p: Page) => !p.deletedAt && !p.archivedAt;
+// Workspace templates (Phase 4) live in the template gallery, not the sidebar.
+const visible = (p: Page) => !p.deletedAt && !p.archivedAt && !p.workspaceTemplateId;
 
 /** Children of `parentId` among visible pages, by sort key. */
 export function childrenOf(pages: Record<string, Page>, parentId: string): Page[] {

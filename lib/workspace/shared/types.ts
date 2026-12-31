@@ -35,6 +35,8 @@ export interface Workspace extends Audit {
   settings: {
     defaultRole: WorkspaceRole;
     aiEnabled: boolean;
+    /** AI usage limits (Phase 4, §9.2). Missing fields fall back to DEFAULT_AI_LIMITS. */
+    aiLimits?: Partial<AiLimits>;
     timezone: string;
     integrations: Record<string, unknown>;
   };
@@ -68,6 +70,8 @@ export interface Teamspace extends Audit {
   defaultPageRole: PageRole;
   sortKey: string;
   archivedAt?: ISODate | null;
+  /** AI on/off for pages in this teamspace (Phase 4). Missing means on. */
+  aiEnabled?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -158,11 +162,23 @@ export interface Page extends Audit {
   inheritPermissions: boolean;
   publicShare: PublicShare;
   locked: boolean;
+  /**
+   * "AI excluded" (Phase 4, §9.2): no AI feature may send this page's content, or that of
+   * any page below it, to a model. Inherited: the server checks the page and its ancestors.
+   */
+  aiExcluded?: boolean;
   archivedAt: ISODate | null;
   deletedAt: ISODate | null;
   /** When a whole subtree is trashed together, the id of the page the user deleted. */
   deletedWithId?: string | null;
   templateOf?: string | null;
+  /**
+   * Phase 4: set on every page of a workspace template tree (saved with "Save as template"),
+   * to the template's root page id. Such pages are hidden from the sidebar and search.
+   */
+  workspaceTemplateId?: string | null;
+  /** Phase 4: on a workspace template's root page only. */
+  workspaceTemplate?: { description: string; savedBy: string; savedAt: ISODate } | null;
   /**
    * A database row template (Phase 3): lives in the database (`databaseId` set) but is not a
    * row. Rows queries skip it; "New" offers it; recurring templates create rows on schedule.
@@ -276,11 +292,102 @@ export type PropertyDef =
   | (PropertyBase & { type: 'formula'; expression: string; compiled?: string; resultType?: FormulaType })
   | (PropertyBase & { type: 'created_time' | 'created_by' | 'last_edited_time' | 'last_edited_by' })
   | (PropertyBase & { type: 'unique_id'; prefix?: string })
-  | (PropertyBase & { type: 'crm_link'; crmCollection: string })
+  /**
+   * Links to CRM records (§11, shared/crmLink.ts). The value is an array of record ids only.
+   * `crmCollection` must be one of CRM_COLLECTIONS (anything else shows nothing);
+   * `displayFields` are whitelisted field keys shown on chips (default per collection).
+   */
+  | (PropertyBase & { type: 'crm_link'; crmCollection: string; displayFields?: string[] })
+  /**
+   * Filled by AI from other properties and/or the page content (Phase 4, §9.2.3). The value
+   * lives in `properties[id]` like a stored value (text; option id for classify; number;
+   * DateValue for extract_date); generation metadata lives in `computed.aiAutofill[id]`.
+   */
+  | (PropertyBase & {
+      type: 'ai_autofill';
+      task: AiAutofillTask;
+      sourcePropertyIds: string[];
+      includePageContent: boolean;
+      /** Extra instructions (always for 'custom'). */
+      instructions?: string;
+      /** Target language for 'translate'. */
+      language?: string;
+      /** Choices for 'classify' (the value is an option id). */
+      options?: SelectOption[];
+      /** Re-run when a source changes (debounced). Off: only on demand. */
+      autoUpdate: boolean;
+    })
   /** Runs automation actions on the row when clicked (Phase 3, §8.2). Not stored on rows. */
   | (PropertyBase & { type: 'button'; label?: string; actions: AutomationAction[] });
 
 export type PropertyType = PropertyDef['type'];
+
+export type AiAutofillTask =
+  | 'summary'
+  | 'keywords'
+  | 'classify'
+  | 'sentiment'
+  | 'translate'
+  | 'extract_number'
+  | 'extract_date'
+  | 'custom';
+
+/** Server-written generation metadata for one ai_autofill property, in `computed.aiAutofill`. */
+export interface AiAutofillMeta {
+  /** Hash of the inputs the value was generated from (skips needless re-runs). */
+  sourceHash: string;
+  generatedAt: ISODate;
+  error?: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// AI (Phase 4, §9.2)
+// ---------------------------------------------------------------------------
+
+export interface AiLimits {
+  /** Tokens (input + output) one member may use per calendar month. 0 = no AI for members. */
+  userMonthlyTokens: number;
+  /** Tokens the whole workspace may use per calendar month. */
+  workspaceMonthlyTokens: number;
+  /** Requests one member may make per minute. */
+  perMinute: number;
+}
+
+export type AiFeature =
+  | 'editor'
+  | 'generate_page'
+  | 'generate_database'
+  | 'generate_rows'
+  | 'generate_formula'
+  | 'smart_search'
+  | 'autofill'
+  | 'ask'
+  | 'embed'
+  | 'agent'
+  | 'meeting_notes'
+  | 'image';
+
+export interface AiUsageCounters {
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  /** Estimated from AI_PRICES at the time of each call. */
+  costUsd: number;
+}
+
+/**
+ * ws_ai_usage/{workspaceId}_{uid}_{YYYY-MM} (per member) and
+ * ws_ai_usage/{workspaceId}__workspace_{YYYY-MM} (whole workspace). Server-only writes.
+ */
+export interface AiUsageDoc extends AiUsageCounters {
+  workspaceId: string;
+  /** Null on the workspace total. */
+  uid: string | null;
+  /** YYYY-MM in the workspace time zone. */
+  month: string;
+  byFeature: Partial<Record<AiFeature, AiUsageCounters>>;
+  updatedAt: ISODate;
+}
 
 /** Property types available in Phase 1 (the "+ Add property" menu). */
 export const PHASE1_PROPERTY_TYPES = [
@@ -659,7 +766,22 @@ export type AuditAction =
   | 'teamspace.created'
   | 'teamspace.updated'
   | 'teamspace.member_added'
-  | 'teamspace.member_removed';
+  | 'teamspace.member_removed'
+  // Phase 4 (import / export / templates / archive)
+  | 'page.imported'
+  | 'page.archived'
+  | 'page.unarchived'
+  | 'template.saved'
+  | 'template.deleted'
+  | 'workspace.exported'
+  // Phase 4 (AI)
+  | 'page.ai_excluded'
+  | 'workspace.ai_settings'
+  /** A workspace-agent write the user confirmed / undid (details.actionId → ws_ai_actions). */
+  | 'ai.agent_action'
+  | 'ai.agent_undo'
+  /** Admin rebuilt the Ask-the-workspace search index. */
+  | 'ai.index_rebuilt';
 
 /** ws_audit/{id}: workspace audit log, readable by admins. */
 export interface AuditEntry {
@@ -744,6 +866,12 @@ export interface PageComputed {
   dueAt?: string | null;
   /** Whether the row's status is in the Complete group (or its first checkbox is ticked). */
   done?: boolean;
+  /** Formula property id → value as the query engine sees it (`formulaValueToQueryValue`); Phase 4. */
+  formulas?: Record<string, number | string | boolean | string[] | null>;
+  /** Formula property id → error message for formulas that failed on this row. */
+  formulaErrors?: Record<string, string>;
+  /** Some formula of the database calls now()/today(): re-evaluated by the nightly job. */
+  timeDependent?: boolean;
   [key: string]: unknown;
 }
 

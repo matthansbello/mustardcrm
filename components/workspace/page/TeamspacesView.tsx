@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { Boxes, Crown, Loader2, Plus, Search, UserMinus } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { Avatar } from '@/components/ui/Avatar';
+import { TeamspaceAiToggle } from '@/components/workspace/ai/TeamspaceAiToggle';
 import { wsApi } from '@/lib/workspace/client/api';
 import { selectMemberName, useWorkspaceStore } from '@/lib/workspace/client/store';
 import { toast } from '@/lib/workspace/client/toast';
@@ -290,6 +291,7 @@ function ManageTeamspaceDialog({ teamspace: t, onClose }: { teamspace: Teamspace
     >
       <TeamspaceFields {...{ name, setName, icon, setIcon, description, setDescription, visibility, setVisibility, role, setRole }} lockVisibility={general} />
       {role !== t.defaultPageRole && <p className="alert alert-info mt-3 text-[13px]">Saving updates members’ access on every top-level page in this teamspace.</p>}
+      <TeamspaceAiToggle teamspace={t} />
 
       <h3 className="mt-6 text-sm font-semibold text-fg">Members · {inTs.length}</h3>
       {!general && (

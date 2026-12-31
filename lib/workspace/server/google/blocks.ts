@@ -254,6 +254,11 @@ function renderBlock(el: Y.XmlElement, childrenHtml: string, opts: RenderOptions
       return `<p><em>(Database: open the page in the workspace to see it.)</em></p>${nested}`;
     case 'toc':
       return nested;
+    // Tabs block (Phase 4): every tab's title, then its content.
+    case 'tabs':
+      return childrenHtml;
+    case 'tabPanel':
+      return `<h4>${escapeHtml(attr('title') || 'Tab')}</h4>${childrenHtml}`;
     case 'table': {
       const rows = el
         .toArray()

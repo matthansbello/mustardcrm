@@ -2,6 +2,7 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { listNavIndex } from '@/lib/workspace/shared/a11y';
 
 interface PopoverProps {
   open: boolean;
@@ -33,6 +34,48 @@ export function Popover({
   ignoreOutside = [],
 }: PopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const [role, setRole] = useState<'menu' | 'dialog'>('dialog');
+
+  // Focus management (Phase 4 a11y): a pure menu gets role="menu" and focus on its first
+  // item; focus returns to where it was (usually the anchor) when the popover closes.
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const raf = requestAnimationFrame(() => {
+      const el = ref.current;
+      if (!el) return;
+      const items = el.querySelectorAll<HTMLElement>('[role="menuitem"]');
+      const hasFields = !!el.querySelector('input, select, textarea, [contenteditable="true"]');
+      setRole(items.length && !hasFields ? 'menu' : 'dialog');
+      const typing = (document.activeElement as HTMLElement | null)?.closest?.('input, textarea, [contenteditable="true"]');
+      // Never pull focus out of a field the person is typing in (suggestion popovers).
+      if (!el.contains(document.activeElement) && !typing) {
+        const first = [...items].find((i) => !i.hasAttribute('disabled'));
+        if (first) first.focus();
+        else el.focus({ preventScroll: true });
+      }
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      const active = document.activeElement;
+      if (previous && previous.isConnected && (!active || active === document.body || ref.current?.contains(active))) {
+        previous.focus({ preventScroll: true });
+      }
+    };
+  }, [open]);
+
+  const onMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    const t = e.target as HTMLElement;
+    // Arrow keys keep their meaning inside fields.
+    if (t.closest('input, textarea, select, [contenteditable="true"]')) return;
+    // Only this popover's own items (not a nested popover's).
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled]), [role="option"]')];
+    const next = listNavIndex(e.key, items.indexOf(t), items.length, { wrap: true });
+    if (next === null || !items.length) return;
+    e.preventDefault();
+    items[next].focus();
+  };
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 
   useLayoutEffect(() => {
@@ -106,7 +149,10 @@ export function Popover({
       ref={ref}
       data-ws-popover=""
       data-depth={depth}
-      role="dialog"
+      role={role}
+      aria-modal={role === 'dialog' ? false : undefined}
+      tabIndex={-1}
+      onKeyDown={onMenuKeyDown}
       style={{ top: pos?.top ?? -9999, left: pos?.left ?? -9999, width, zIndex: 70 + depth }}
       className={`fixed max-h-[min(70vh,520px)] overflow-y-auto rounded-lg border border-line bg-surface-2 p-1 text-sm shadow-popover ${className}`}
     >

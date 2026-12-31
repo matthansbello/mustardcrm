@@ -311,3 +311,6 @@ export const wsPurgeTrash = onSchedule(
 export * from './workManagement';
 export * from './automations';
 export * from './google';
+export * from './ai';
+export * from './aiIndex';
+export * from './formulas';

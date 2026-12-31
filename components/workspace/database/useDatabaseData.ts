@@ -3,18 +3,23 @@
 import { useEffect, useMemo } from 'react';
 import { canEdit } from '@/lib/workspace/shared/permissions';
 import { makeContext, type QueryContext, type Schema } from '@/lib/workspace/shared/query';
+import { applyAiAutofillSchema } from '@/lib/workspace/shared/aiAutofill';
 import { applyRollups, relatedDatabaseIds, type RelatedData } from '@/lib/workspace/shared/relations';
+import { applyFormulas, withCachedFormulas } from '@/lib/workspace/shared/formula/apply';
+import { useFormulaStore } from '@/lib/workspace/client/formulaStore';
 import { useComputedStore } from '@/lib/workspace/client/computedStore';
 import { useRelatedData, useRelatedDatabases } from '@/lib/workspace/client/related';
 import type { Database, DatabaseView, Page, RowRecord } from '@/lib/workspace/shared/types';
 import { rowQueryToken, useDatabase, usePageDoc, useRows, useViews } from '@/lib/workspace/client/hooks';
 import { useWorkspaceStore } from '@/lib/workspace/client/store';
+import { getCrmRecord, useCrmLinkPrefetch, useCrmLinkStore } from '@/lib/workspace/client/crmLinks';
+import { crmRecordLabel } from '@/lib/workspace/shared/crmLink';
 
 export interface DatabaseData {
   database: Database | null;
   container: Page | null;
   views: DatabaseView[];
-  /** Rows with rollups computed into `properties` (Phase 3). */
+  /** Rows with rollups (Phase 3) and then formulas (Phase 4) computed into `properties`. */
   rows: RowRecord[];
   /**
    * Schema for the query engine: the database's properties with each rollup replaced by the
@@ -38,7 +43,9 @@ export function toRowRecord(page: Page): RowRecord {
   return {
     id: page.id,
     title: page.title,
-    properties: page.properties || {},
+    // Server-cached formula values sit under stored values (rollups over this database's
+    // formulas read them); applyFormulas overwrites them with fresh values for views.
+    properties: withCachedFormulas(page.properties, page.computed),
     createdAt: page.createdAt,
     createdBy: page.createdBy,
     lastEditedAt: page.lastEditedAt,
@@ -71,6 +78,9 @@ export function useDatabaseData(databaseId: string): DatabaseData {
   const pagesById = useMemo(() => new Map(rowPages.map((p) => [p.id, p] as const)), [rowPages]);
   const baseRecords = useMemo(() => rowPages.map(toRowRecord), [rowPages]);
   const related = useRelatedData({ database: db.data, rows: baseRecords }, relatedStates);
+  // crm_link labels as this viewer may see them (resolved by the server, memory only).
+  useCrmLinkPrefetch(db.data?.properties, baseRecords);
+  const crmVersion = useCrmLinkStore((s) => s.version);
 
   const ctx = useMemo(() => {
     const titles = new Map<string, string>();
@@ -80,14 +90,37 @@ export function useDatabaseData(databaseId: string): DatabaseData {
       timezone: timezone || undefined,
       userName: (id: string) => members.find((m) => m.uid === id)?.displayName || id,
       pageTitle: (id: string) => titles.get(id),
+      crmLabel: (collection: string, id: string) => crmRecordLabel(getCrmRecord(collection, id)),
     });
-  }, [uid, timezone, members, related]);
+    // crmVersion: rebuild when resolved CRM labels change.
+  }, [uid, timezone, members, related, crmVersion]);
 
-  const computed = useMemo(
+  const rolled = useMemo(
     () => (db.data ? applyRollups(baseRecords, db.data.properties, related, ctx) : { rows: baseRecords, schema: {} as Schema }),
     [db.data, baseRecords, related, ctx]
   );
+  // Formulas run after rollups so they can read them (workspace time zone via ctx).
+  const formulas = useMemo(
+    () => (db.data ? applyFormulas(rolled.rows, db.data.properties, ctx, { querySchema: rolled.schema }) : null),
+    [db.data, rolled, ctx]
+  );
+  const computed = formulas ? { rows: formulas.rows, schema: formulas.schema } : rolled;
   const records = computed.rows;
+  // AI autofill values filter/sort/group as their result type (text, select, number, date).
+  const querySchema = useMemo(() => applyAiAutofillSchema(computed.schema), [computed.schema]);
+
+  // Formula cells and the formula editor read raw results / errors from this store.
+  const publishFormulas = useFormulaStore((s) => s.publish);
+  useEffect(() => {
+    if (!db.data || !formulas) return;
+    publishFormulas({
+      databaseId,
+      formulaIds: Object.keys(formulas.defs),
+      rows: rolled.rows,
+      results: formulas.results,
+      problems: formulas.problems,
+    });
+  }, [db.data, formulas, rolled.rows, databaseId, publishFormulas]);
 
   // Cells render rollups and relation chips from this shared store.
   const publish = useComputedStore((s) => s.publish);
@@ -95,7 +128,7 @@ export function useDatabaseData(databaseId: string): DatabaseData {
     if (!db.data) return;
     const resultDefs = Object.fromEntries(
       Object.values(db.data.properties)
-        .filter((p) => p.type === 'rollup')
+        .filter((p) => p.type === 'rollup' || p.type === 'formula')
         .map((p) => [p.id, computed.schema[p.id]])
     );
     publish({
@@ -110,7 +143,7 @@ export function useDatabaseData(databaseId: string): DatabaseData {
     container: container.data,
     views: views.data || [],
     rows: records,
-    querySchema: computed.schema,
+    querySchema,
     related,
     pagesById,
     templates,

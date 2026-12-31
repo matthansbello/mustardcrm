@@ -50,6 +50,28 @@ export const COLLECTIONS = {
   chatWebhooks: 'ws_chat_webhooks',
   /** Webhook URLs and other integration secrets, keyed like the public doc. Server-only. */
   integrationSecrets: 'ws_secrets_integrations',
+  // Phase 4
+  /** AI usage counters per member and month, plus the workspace total. Server-only. */
+  aiUsage: 'ws_ai_usage',
+  /** Page text chunks with embeddings for Ask the workspace (RAG). Server-only. */
+  embeddings: 'ws_embeddings',
+  /** Ask / agent chat sessions, private to their owner. */
+  aiChats: 'ws_ai_chats',
+  /** Long-running AI jobs ("Fill all rows", meeting transcription) with progress. */
+  aiJobs: 'ws_ai_jobs',
+  /** Per-page search-index state + debounce queue for embeddings ({pageId}). Server-only. */
+  aiIndex: 'ws_ai_index',
+  /** Workspace agent write proposals awaiting confirmation, and their undo data. Server-only. */
+  aiActions: 'ws_ai_actions',
+  /** Workspace export ZIPs (admins). */
+  exports: 'ws_exports',
+} as const;
+
+/** AI limits when the workspace hasn't set its own (tokens are input + output). */
+export const DEFAULT_AI_LIMITS = {
+  userMonthlyTokens: 2_000_000,
+  workspaceMonthlyTokens: 20_000_000,
+  perMinute: 20,
 } as const;
 
 /** Run log retention for automations (days). */

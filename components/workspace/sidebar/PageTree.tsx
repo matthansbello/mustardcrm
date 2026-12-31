@@ -28,6 +28,7 @@ import type { ParentRef } from '@/lib/workspace/shared/schemas';
 
 import { keyAfter, keyBetween, lastKey } from '@/lib/workspace/shared/sortKey';
 import type { Page } from '@/lib/workspace/shared/types';
+import { listNavIndex, treeKeyAction } from '@/lib/workspace/shared/a11y';
 
 const EXPANDED_KEY = 'mustard-ws:expanded';
 
@@ -176,13 +177,28 @@ interface TreeProps {
   emptyLabel?: string;
   /** Favorites list rows: no drag and drop. */
   static?: boolean;
+  /** Accessible name of the tree (e.g. the section it's in). */
+  label?: string;
+}
+
+/** ↑/↓/Home/End move between visible pages of one tree (WAI-ARIA tree pattern). */
+function onTreeKeyDown(e: React.KeyboardEvent<HTMLUListElement>) {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key) || e.altKey || e.metaKey || e.ctrlKey) return;
+  const links = [...e.currentTarget.querySelectorAll<HTMLAnchorElement>('a[data-tree-link]')];
+  const i = links.indexOf(document.activeElement as HTMLAnchorElement);
+  if (i < 0 && !links.some((l) => l.parentElement?.contains(document.activeElement))) return;
+  const next = listNavIndex(e.key, i, links.length);
+  if (next === null) return;
+  e.preventDefault();
+  links[next]?.focus();
 }
 
 /** A list of root pages with their expandable sub-trees. Must be inside <PageTreeDnd>. */
-export function PageTree({ roots, expanded, toggle, onNavigate, emptyLabel, static: isStatic }: TreeProps) {
+export function PageTree({ roots, expanded, toggle, onNavigate, emptyLabel, static: isStatic, label }: TreeProps) {
+  // A tree must contain tree items, so an empty section is plain text.
+  if (roots.length === 0) return emptyLabel ? <p className="px-2 py-1 text-[12px] text-fg-subtle">{emptyLabel}</p> : null;
   return (
-    <ul role="tree" className="space-y-px">
-      {roots.length === 0 && emptyLabel && <li className="px-2 py-1 text-[12px] text-fg-subtle">{emptyLabel}</li>}
+    <ul role="tree" aria-label={label || 'Pages'} onKeyDown={onTreeKeyDown} className="space-y-px">
       {roots.map((page) => (
         <TreeRow key={page.id} page={page} depth={0} expanded={expanded} toggle={toggle} onNavigate={onNavigate} isStatic={isStatic} />
       ))}
@@ -233,11 +249,12 @@ function TreeRow({ page, depth, expanded, toggle, onNavigate, isStatic }: RowPro
   };
 
   return (
-    <li role="treeitem" aria-expanded={hasKids ? isOpen : undefined} aria-selected={isActive}>
+    <li role="treeitem" aria-expanded={hasKids ? isOpen : undefined} aria-selected={isActive} aria-level={depth + 1}>
       <div
         ref={setRef}
         {...drag.listeners}
-        {...drag.attributes}
+        // No drag.attributes: dragging is pointer-only, and its role/tabindex would make
+        // this wrapper a second, unlabeled tab stop next to the page link.
         role="none"
         style={{ paddingLeft: 4 + depth * 14 }}
         className={`group relative flex h-8 items-center gap-1 rounded-md pr-1 text-sm transition-colors lg:h-7 ${
@@ -248,7 +265,8 @@ function TreeRow({ page, depth, expanded, toggle, onNavigate, isStatic }: RowPro
         {t === 'after' && <span className="pointer-events-none absolute -bottom-px left-2 right-1 h-0.5 rounded bg-accent" />}
         <button
           type="button"
-          aria-label={isOpen ? 'Collapse' : 'Expand'}
+          aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${page.title || 'Untitled'}`}
+          tabIndex={-1}
           onClick={(e) => {
             e.stopPropagation();
             toggle(page.id);
@@ -262,13 +280,25 @@ function TreeRow({ page, depth, expanded, toggle, onNavigate, isStatic }: RowPro
           href={pageHref(page.workspaceId, page.id)}
           onClick={onNavigate}
           draggable={false}
+          data-tree-link=""
+          aria-current={isActive ? 'page' : undefined}
+          onKeyDown={(e) => {
+            const action = treeKeyAction(e.key, { hasChildren: hasKids, expanded: isOpen, hasParent: depth > 0 });
+            if (!action) return;
+            e.preventDefault();
+            const item = e.currentTarget.closest('[role="treeitem"]');
+            if (action === 'expand') toggle(page.id, true);
+            else if (action === 'collapse') toggle(page.id, false);
+            else if (action === 'first-child') item?.querySelector<HTMLAnchorElement>(':scope > [role="group"] a[data-tree-link]')?.focus();
+            else item?.parentElement?.closest('[role="treeitem"]')?.querySelector<HTMLAnchorElement>('a[data-tree-link]')?.focus();
+          }}
           className="flex min-w-0 flex-1 items-center gap-2 outline-none focus-visible:ring-2 focus-visible:ring-accent/60 rounded"
         >
           <PageIcon icon={page.icon} isDatabase={page.isDatabaseContainer} />
           <span className="truncate">{page.title || 'Untitled'}</span>
         </Link>
         <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100" onPointerDown={(e) => e.stopPropagation()}>
-          <button type="button" aria-label="Page actions" onClick={menu.toggle} className="flex h-5 w-5 items-center justify-center rounded text-fg-subtle hover:bg-surface-3 hover:text-fg">
+          <button type="button" aria-label={`Actions for ${page.title || 'Untitled'}`} aria-haspopup="menu" aria-expanded={menu.open} onClick={menu.toggle} className="flex h-5 w-5 items-center justify-center rounded text-fg-subtle hover:bg-surface-3 hover:text-fg">
             <MoreHorizontal className="h-3.5 w-3.5" />
           </button>
           {editable && !page.isDatabaseContainer && (
@@ -311,7 +341,7 @@ function TreeRow({ page, depth, expanded, toggle, onNavigate, isStatic }: RowPro
       {isOpen && (
         <ul role="group" className="space-y-px">
           {kids.length === 0 && !page.isDatabaseContainer && (
-            <li style={{ paddingLeft: 30 + depth * 14 }} className="py-1 text-[12px] text-fg-subtle">
+            <li role="none" style={{ paddingLeft: 30 + depth * 14 }} className="py-1 text-[12px] text-fg-subtle">
               No pages inside
             </li>
           )}

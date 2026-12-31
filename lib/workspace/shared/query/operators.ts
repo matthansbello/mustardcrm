@@ -20,6 +20,7 @@ const DATE_OPS: FilterOperator[] = [
 ];
 const CHECKBOX_OPS: FilterOperator[] = ['is_checked', 'is_not_checked'];
 const RELATION_OPS: FilterOperator[] = ['contains', 'does_not_contain', 'is_empty', 'is_not_empty'];
+const CRM_LINK_OPS: FilterOperator[] = ['contains', 'does_not_contain', 'is_empty', 'is_not_empty'];
 const EMPTY_OPS: FilterOperator[] = ['is_empty', 'is_not_empty'];
 
 /** Operators valid for a property, in menu order (the first is the sensible default). */
@@ -52,6 +53,9 @@ export function operatorsFor(prop: PropertyDef): FilterOperator[] {
       return [...CHECKBOX_OPS];
     case 'relation':
       return [...RELATION_OPS];
+    case 'crm_link':
+      // Text match on the linked records' labels (as resolved for the viewer).
+      return [...CRM_LINK_OPS];
     default:
       return [...EMPTY_OPS];
   }

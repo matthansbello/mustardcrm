@@ -123,7 +123,7 @@ export function BoardView({ database, view, rows, pagesById, ctx, editable, onOp
 
   return (
     <DndContext sensors={sensors} onDragStart={(e) => setActiveId(String(e.active.id))} onDragEnd={onDragEnd} onDragCancel={() => setActiveId(null)}>
-      <div className="flex gap-3 overflow-x-auto pb-3">
+      <div data-board="" className="flex gap-3 overflow-x-auto pb-3">
         {groups.map((g) => (
           <BoardColumn key={g.key} group={g} prop={prop} editable={editable} onNew={() => onNewRow({ [prop.id]: valueForGroup(prop, g.key, { id: '', title: '', properties: {}, createdAt: '', createdBy: '', lastEditedAt: '', lastEditedBy: '', sortKey: '' }, null) })}>
             {g.rows.map((r) => (
@@ -200,9 +200,33 @@ function BoardCard({ row, page, props, ctx, editable, onOpen, dragging }: { row:
       {...drag.attributes}
       role="button"
       tabIndex={0}
+      data-board-card=""
+      aria-label={`${row.title || 'Untitled'}: open`}
       onClick={onOpen}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') onOpen();
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onOpen();
+          return;
+        }
+        // Arrow keys move between cards: ↑/↓ within a column, ←/→ to the next column.
+        const columns = [...(e.currentTarget.closest('[data-board]')?.querySelectorAll('section') ?? [])];
+        const col = e.currentTarget.closest('section');
+        const ci = col ? columns.indexOf(col) : -1;
+        if (ci < 0) return;
+        const cardsOf = (c: Element | undefined) => [...(c?.querySelectorAll<HTMLElement>('[data-board-card]') ?? [])];
+        const cards = cardsOf(col!);
+        const ri = cards.indexOf(e.currentTarget);
+        let target: HTMLElement | undefined;
+        if (e.key === 'ArrowDown') target = cards[ri + 1];
+        else if (e.key === 'ArrowUp') target = cards[ri - 1];
+        else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          const next = cardsOf(columns[ci + (e.key === 'ArrowRight' ? 1 : -1)]);
+          target = next[Math.min(ri, next.length - 1)];
+        } else return;
+        e.preventDefault();
+        target?.focus();
       }}
       className={`relative rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${dragging ? 'opacity-30' : 'hover:[&>div]:border-line-strong'}`}
     >

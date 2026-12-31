@@ -10,8 +10,11 @@ import { usePresenceHeartbeat } from '@/lib/workspace/client/presence';
 import { useWorkspaceStore } from '@/lib/workspace/client/store';
 import { privateRoots } from '@/lib/workspace/client/tree';
 import { keyAfter, lastKey } from '@/lib/workspace/shared/sortKey';
-import { QuickFind } from './QuickFind';
-import { ShortcutsModal } from './ShortcutsModal';
+// Code-split: loaded the first time they're opened.
+import { QuickFind, ShortcutsModal } from './lazyDialogs';
+import { AiDialogsHost } from './ai/AiDialogsHost';
+import { AiChatPanel } from './ai/lazyAi';
+import { useAiPanel } from '@/lib/workspace/client/aiPanel';
 import { WorkspaceSidebar } from './sidebar/WorkspaceSidebar';
 import { Toaster } from './ui/Toaster';
 
@@ -29,6 +32,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const aiPanelOpen = useAiPanel((st) => st.open);
 
   useEffect(() => start(), [start]);
   usePresenceHeartbeat();
@@ -47,6 +51,10 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setFindOpen((v) => !v);
+      } else if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyJ') {
+        // Ask AI / workspace agent panel.
+        e.preventDefault();
+        useAiPanel.getState().toggle();
       } else if (mod && e.key === '\\') {
         e.preventDefault();
         setSidebarHidden((v) => !v);
@@ -92,6 +100,9 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen bg-canvas">
+      <a href="#main-content" className="skip-link">
+        Skip to content
+      </a>
       <div className={sidebarHidden ? 'lg:hidden' : ''}>
         <WorkspaceSidebar open={navOpen} onClose={() => setNavOpen(false)} onQuickFind={() => setFindOpen(true)} onShortcuts={() => setHelpOpen(true)} />
       </div>
@@ -107,11 +118,13 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
           <span className="truncate font-display text-sm font-semibold text-fg">{workspace?.name}</span>
         </div>
         {error && <div className="alert alert-warning m-3">{error}</div>}
-        <main className="min-w-0 flex-1">{children}</main>
+        <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">{children}</main>
       </div>
 
-      <QuickFind open={findOpen} onClose={() => setFindOpen(false)} />
-      <ShortcutsModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+      {findOpen && <QuickFind open onClose={() => setFindOpen(false)} />}
+      <AiDialogsHost />
+      {helpOpen && <ShortcutsModal open onClose={() => setHelpOpen(false)} />}
+      {aiPanelOpen && <AiChatPanel />}
       <Toaster />
     </div>
   );

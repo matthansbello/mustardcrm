@@ -2,9 +2,12 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Check, Database, FileText, LayoutTemplate, Loader2, Repeat } from 'lucide-react';
+import { ArrowLeft, Check, Database, FileText, LayoutTemplate, Loader2, Repeat, Trash2, Users } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { templatesApi } from '@/lib/workspace/client/templatesApi';
+import { PageIcon } from '@/components/workspace/PageIcon';
+import { importExportApi } from '@/lib/workspace/client/importExportApi';
+import type { WorkspaceTemplateSummary } from '@/lib/workspace/shared/importExport';
 import { useWorkspaceStore } from '@/lib/workspace/client/store';
 import { toast } from '@/lib/workspace/client/toast';
 import { pageHref } from '@/lib/workspace/client/tree';
@@ -48,6 +51,10 @@ export function TemplateGallery({ open, onClose, parent }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [location, setLocation] = useState<string>('private');
   const [installing, setInstalling] = useState(false);
+  // Phase 4: pages saved as workspace templates ("Save as template" in the page menu).
+  const [wsTemplates, setWsTemplates] = useState<WorkspaceTemplateSummary[] | null>(null);
+  const [selectedWsId, setSelectedWsId] = useState<string | null>(null);
+  const members = useWorkspaceStore((s) => s.members);
   const [step, setStep] = useState(0);
 
   // Where a template can go: the suggested parent, Private, and teamspaces the user is in.
@@ -73,6 +80,11 @@ export function TemplateGallery({ open, onClose, parent }: Props) {
     setSelectedId(null);
     setCategory('all');
     setInstalling(false);
+    setSelectedWsId(null);
+    importExportApi
+      .listTemplates()
+      .then((r) => setWsTemplates(r.templates))
+      .catch(() => setWsTemplates([]));
     const suggested = parent && parent.type !== 'database' ? parentKey(parent) : null;
     setLocation(suggested && locations.some((l) => l.key === suggested) ? suggested : 'private');
     // Only on open: `locations` changes as the store streams in and must not reset a choice.
@@ -89,13 +101,39 @@ export function TemplateGallery({ open, onClose, parent }: Props) {
   const categories = useMemo(() => [...new Set(TEMPLATES.map((t) => t.category))], []);
   const visible = TEMPLATES.filter((t) => category === 'all' || t.category === category);
   const selected = selectedId ? TEMPLATES.find((t) => t.id === selectedId) ?? null : null;
+  const selectedWs = selectedWsId ? wsTemplates?.find((t) => t.id === selectedWsId) ?? null : null;
+  const anySelected = !!(selected || selectedWs);
+
+  const removeWs = async (t: WorkspaceTemplateSummary) => {
+    if (!window.confirm(`Delete the workspace template “${t.title}”? Pages already created from it stay.`)) return;
+    setInstalling(true);
+    try {
+      await importExportApi.deleteTemplate(t.id);
+      setWsTemplates((list) => (list || []).filter((x) => x.id !== t.id));
+      setSelectedWsId(null);
+      toast.success('Template deleted.');
+    } catch (err) {
+      toast.error(err, 'Could not delete the template.');
+    } finally {
+      setInstalling(false);
+    }
+  };
 
   const install = async () => {
-    if (!selected || !workspace) return;
+    if ((!selected && !selectedWs) || !workspace) return;
     const target = locations.find((l) => l.key === location) ?? locations.find((l) => l.key === 'private');
     if (!target) return;
     setInstalling(true);
     try {
+      if (selectedWs) {
+        const { page } = await importExportApi.useTemplate(selectedWs.id, target.parent);
+        upsertPage(page);
+        toast.success(`${selectedWs.title} is ready.`);
+        onClose();
+        router.push(pageHref(workspace.id, page.id));
+        return;
+      }
+      if (!selected) return;
       const { rootPageId, page } = await templatesApi.install(selected.id, target.parent);
       upsertPage(page);
       toast.success(`${selected.name} is ready.`);
@@ -114,14 +152,27 @@ export function TemplateGallery({ open, onClose, parent }: Props) {
       onClose={onClose}
       locked={installing}
       size="lg"
-      title={selected ? selected.name : 'Templates'}
-      description={selected ? selected.description : 'Start from a ready-made setup. Everything it creates is yours to edit.'}
+      title={selected ? selected.name : selectedWs ? selectedWs.title : 'Templates'}
+      description={selected ? selected.description : selectedWs ? selectedWs.description || 'A workspace template.' : 'Start from a ready-made setup. Everything it creates is yours to edit.'}
       footer={
-        selected ? (
+        anySelected ? (
           <>
-            <button type="button" className="btn btn-ghost btn-sm mr-auto" onClick={() => setSelectedId(null)} disabled={installing}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm mr-auto"
+              onClick={() => {
+                setSelectedId(null);
+                setSelectedWsId(null);
+              }}
+              disabled={installing}
+            >
               <ArrowLeft className="h-4 w-4" /> All templates
             </button>
+            {selectedWs?.canDelete && (
+              <button type="button" className="btn btn-ghost btn-sm text-rose-300" onClick={() => void removeWs(selectedWs)} disabled={installing}>
+                <Trash2 className="h-4 w-4" /> Delete
+              </button>
+            )}
             <label className="sr-only" htmlFor="template-location">Add to</label>
             <select id="template-location" className="input h-8 w-auto min-w-40 py-0 text-sm" value={location} onChange={(e) => setLocation(e.target.value)} disabled={installing}>
               {locations.map((l) => (
@@ -140,6 +191,27 @@ export function TemplateGallery({ open, onClose, parent }: Props) {
     >
       {selected ? (
         <TemplateDetail template={selected} installing={installing} progress={PROGRESS_STEPS[step]} />
+      ) : selectedWs ? (
+        <div className="space-y-4">
+          {installing && (
+            <div className="alert alert-info" role="status" aria-live="polite">
+              <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" />
+              <span>Copying pages…</span>
+            </div>
+          )}
+          <div className="flex items-center gap-3">
+            <PageIcon icon={selectedWs.icon} size={28} isDatabase={selectedWs.isDatabase} />
+            <div className="min-w-0 text-[13px] text-fg-muted">
+              Saved by {members.find((m) => m.uid === selectedWs.savedBy)?.displayName || 'a former member'} on {new Date(selectedWs.savedAt).toLocaleDateString()}
+            </div>
+          </div>
+          {selectedWs.preview ? (
+            <p className="whitespace-pre-line rounded-lg border border-line bg-surface-2/40 p-3 text-sm text-fg-muted">{selectedWs.preview}…</p>
+          ) : (
+            <p className="text-sm text-fg-subtle">{selectedWs.isDatabase ? 'A database with its views and rows.' : 'No preview available.'}</p>
+          )}
+          <p className="text-[12px] text-fg-subtle">Using it copies the page with its sub-pages and databases to the location you pick.</p>
+        </div>
       ) : (
         <div className="space-y-4">
           <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Template categories">
@@ -178,6 +250,41 @@ export function TemplateGallery({ open, onClose, parent }: Props) {
               </li>
             ))}
           </ul>
+          <section aria-labelledby="ws-templates-heading" className="border-t border-line pt-4">
+            <h3 id="ws-templates-heading" className="mb-2 flex items-center gap-1.5 font-sans text-[11px] font-medium uppercase tracking-wider text-fg-subtle">
+              <Users className="h-3.5 w-3.5" /> Workspace templates
+            </h3>
+            {wsTemplates === null ? (
+              <div className="flex items-center gap-2 text-sm text-fg-subtle">
+                <Loader2 className="h-4 w-4 animate-spin" /> Loading…
+              </div>
+            ) : wsTemplates.length === 0 ? (
+              <p className="text-[13px] text-fg-subtle">None yet. Save any page as a template from its ••• menu.</p>
+            ) : (
+              <ul className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {wsTemplates.map((t) => (
+                  <li key={t.id}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedWsId(t.id)}
+                      className="card flex h-full w-full items-start gap-3 p-3.5 text-left transition-colors hover:border-line-strong hover:bg-surface-2"
+                    >
+                      <span className="mt-0.5 leading-none" aria-hidden>
+                        <PageIcon icon={t.icon} size={22} isDatabase={t.isDatabase} />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="flex items-center gap-2">
+                          <span className="truncate font-medium text-fg">{t.title}</span>
+                          <span className="badge badge-blue">Workspace</span>
+                        </span>
+                        <span className="mt-1 line-clamp-2 block text-[13px] text-fg-muted">{t.description || t.preview || 'Saved from a page.'}</span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </div>
       )}
     </Modal>
